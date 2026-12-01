@@ -73,7 +73,7 @@ That produces `hometidy.3dsx` and `hometidy.elf`. For the CIA, put `makerom` and
 
 ### Releasing
 
-The CIA is built by hand, not in CI, because `makerom` and `bannertool` aren't packaged for the CI image:
+The CIA is built by hand, not in CI, because `makerom` and `bannertool` aren't packaged for the CI image. The version lives in one place, the `VERSION` file (`MAJOR.MINOR.MICRO`): it is shown in the app header and written into the CIA's title version, which is what FBI lists. Bump it before you build.
 
 1. Build the ELF with the Docker command above.
 2. Get `makerom` ([3DSGuy/Project_CTR](https://github.com/3DSGuy/Project_CTR), tag `makerom-v0.18.4`) and `bannertool` ([carstene1ns/3ds-bannertool](https://github.com/carstene1ns/3ds-bannertool)) and put them on your `PATH`.

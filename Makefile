@@ -8,6 +8,9 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
+# One source of truth for the version: shown in the UI and written into the CIA by scripts/build-cia.sh.
+VERSION := $(strip $(shell cat $(TOPDIR)/VERSION))
+
 TARGET      := hometidy
 BUILD       := build
 SOURCES     := source source/core
@@ -21,7 +24,7 @@ ICON            := meta/icon.png
 
 ARCH    := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS  := -g -Wall -Wextra -Wstack-usage=8192 -Werror=stack-usage=8192 -O2 -mword-relocations -ffunction-sections $(ARCH) -std=gnu11
-CFLAGS  += $(INCLUDE) -D__3DS__
+CFLAGS  += $(INCLUDE) -D__3DS__ -DHT_VERSION=\"$(VERSION)\"
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 ASFLAGS := -g $(ARCH)
 LDFLAGS  = -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)

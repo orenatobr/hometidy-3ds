@@ -11,6 +11,12 @@ set -eu
 out=out
 mkdir -p "$out"
 
+# Title version (what FBI shows) comes from the VERSION file, MAJOR.MINOR.MICRO.
+version=$(tr -d ' \n' < VERSION)
+IFS=. read -r v_major v_minor v_micro <<EOF
+$version
+EOF
+
 bannertool makebanner -i meta/banner.png -a meta/audio.wav -o "$out/banner.bnr"
 bannertool makesmdh -s "HomeTidy" -l "Sort HOME, mark finished games" -p "orenatobr" -i meta/icon.png -o "$out/icon.icn"
 
@@ -32,6 +38,6 @@ for region in "$@"; do
 	set -- $(ids "$region") # ext sys
 	sed -e "s/@REGION@/$region/g" -e "s/@EXT@/$1/g" -e "s/@SYS@/$2/g" meta/hometidy.rsf.in > "$out/hometidy-$region.rsf"
 	makerom -f cia -o "$out/hometidy-$region.cia" -elf hometidy.elf -rsf "$out/hometidy-$region.rsf" \
-		-icon "$out/icon.icn" -banner "$out/banner.bnr" -exefslogo -target t
+		-icon "$out/icon.icn" -banner "$out/banner.bnr" -exefslogo -target t -major "$v_major" -minor "$v_minor" -micro "$v_micro"
 	ls -l "$out/hometidy-$region.cia"
 done

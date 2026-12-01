@@ -22,7 +22,10 @@
 #define ROOT "sdmc:/3ds/HomeTidy"
 #define SORT_PAGE 10
 #define MARK_PAGE 6
-#define VERSION "0.1.0"
+#ifndef HT_VERSION
+#define HT_VERSION "dev" /* normally set by the Makefile from the VERSION file */
+#endif
+#define VERSION HT_VERSION
 
 typedef enum {
     ST_LOADING, ST_MENU, ST_SORT, ST_SORT_CONFIRM, ST_RESTORE_CONFIRM, ST_WORK, ST_DONE, ST_ERROR, ST_MARK, ST_REBOOT

@@ -30,8 +30,8 @@ typedef enum {
  *  System apps come first by title id, then apps with no known name by title id, then named
  *  apps alphabetically, then folders alphabetically. Empty cells are closed: the top level is
  *  packed from cell 0, and inside each folder titles are packed from slot 0 (unnamed by their
- *  old position, then named alphabetically). The game card slot never moves and its cell is
- *  skipped.
+ *  old position, then named alphabetically). The cell of the game card (the u16 at 0x02 of
+ *  Launcher.dat, a cell and not a title slot) is never used.
  *
  *  @return LAYOUT_OK, or an error with both buffers left untouched.
  */

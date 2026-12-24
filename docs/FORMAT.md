@@ -28,7 +28,7 @@ The app opens each archive only while it reads or writes, and closes it right af
 
 | | `Launcher.dat` | `SaveData.dat` |
 | --- | --- | --- |
-| game card slot (u16) | `0x02` | |
+| cell of the game card (u16) | `0x02` | |
 | title ids (u64 x 360) | `0x008` | `0x008` |
 | positions (s16 x 360) | `0xD9A` | `0xCB0` |
 | folder index (s8 x 360) | `0x106A` | `0xF80` |

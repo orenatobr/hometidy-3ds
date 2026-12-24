@@ -28,7 +28,7 @@ static void blank(uint8_t *lau, uint8_t *sav)
     memset(sav + S_TITLES, 0xFF, 8 * LAYOUT_SLOTS);
     memset(sav + S_POS, 0xFF, 2 * LAYOUT_SLOTS);
     memset(sav + S_FOLDER_IDX, 0xFF, LAYOUT_SLOTS);
-    lau[2] = 0; /* card in slot 0 */
+    lau[2] = 120; /* cell of the game card: out of the way unless a test moves it */
 }
 
 static void set_title(uint8_t *sav, int slot, uint64_t tid, int pos, int folder)
@@ -36,6 +36,12 @@ static void set_title(uint8_t *sav, int slot, uint64_t tid, int pos, int folder)
     put64(sav + S_TITLES + 8 * slot, tid);
     wr16(sav + S_POS + 2 * slot, (int16_t)pos);
     sav[S_FOLDER_IDX + slot] = (uint8_t)folder;
+}
+
+static void set_ltitle(uint8_t *lau, int slot, uint64_t tid, int pos)
+{
+    put64(lau + L_TITLES + 8 * slot, tid);
+    wr16(lau + L_POS + 2 * slot, (int16_t)pos);
 }
 
 static void set_folder(uint8_t *lau, int idx, const char *name, int pos)
@@ -227,25 +233,36 @@ static void test_layout(void)
     CHECK(!layout_diff_span(lau, lau, LAUNCHER_SIZE, &first, &last));
 }
 
-/* Empty cells between titles are closed, and the cell of the game card is never taken. */
+/* Empty cells between titles are closed, and the cell of the game card is never taken. The layout
+ * has the shape of a real console: the card value is a cell (1), not the index of an entry, so
+ * the entry at index 1 is a normal app (Activity Log) and cell 1 stays free. */
 static void test_layout_gaps(void)
 {
     static uint8_t lau[LAUNCHER_SIZE], sav[SAVEDATA_SIZE];
     static NameDB db;
     blank(lau, sav);
-    namedb_set(&db, 0x1001, "Cc");
-    namedb_set(&db, 0x1002, "Aa");
-    namedb_set(&db, 0x1003, "Bb");
-    wr16(lau + L_POS, 1); /* the game card sits in cell 1 */
-    set_title(sav, 1, 0x1001, 2, -1);
-    set_title(sav, 2, 0x1002, 7, -1); /* big gaps between titles */
-    set_title(sav, 3, 0x1003, 30, -1);
-    set_folder(lau, 0, "Zz", 12);
+    lau[2] = 1; /* the game card sits in cell 1 */
+    namedb_set(&db, 0x0004001000022000ull, "System Settings");
+    namedb_set(&db, 0x0004001000022100ull, "Download Play");
+    namedb_set(&db, 0x0004001000022200ull, "Activity Log");
+    namedb_set(&db, 0x1001, "Zed");
+    namedb_set(&db, 0x1002, "Ann");
+    set_ltitle(lau, 0, 0x0004001000022000ull, 0);
+    set_ltitle(lau, 1, 0x0004001000022200ull, 2); /* index 1, but not the card */
+    set_ltitle(lau, 2, 0x0004001000022100ull, 3);
+    set_title(sav, 0, 0x1001, 13, -1);
+    set_title(sav, 1, 0x1002, 14, -1);
+    set_title(sav, 2, 0x00040010ull << 32 | 0x23000, 30, -1); /* far away system app, last by title id */
+    set_folder(lau, 0, "Zz", 15);
 
     CHECK(layout_sort(lau, LAUNCHER_SIZE, sav, SAVEDATA_SIZE, &db) == LAYOUT_OK);
-    CHECK(pos_of(sav, 2) == 0 && pos_of(sav, 3) == 2 && pos_of(sav, 1) == 3); /* cell 1 skipped */
-    CHECK(rd16s(lau + L_FOLDER_POS) == 4);
-    CHECK(rd16s(lau + L_POS) == 1); /* the card stays */
+    CHECK(rd16s(lau + L_POS) == 0);      /* System Settings */
+    CHECK(rd16s(lau + L_POS + 2 * 2) == 2); /* Download Play comes before Activity Log, cell 1 skipped */
+    CHECK(rd16s(lau + L_POS + 2) == 3);  /* Activity Log */
+    CHECK(pos_of(sav, 2) == 4);          /* unnamed system app by title id */
+    CHECK(pos_of(sav, 1) == 5 && pos_of(sav, 0) == 6); /* Ann, Zed */
+    CHECK(rd16s(lau + L_FOLDER_POS) == 7);
+    CHECK(lau[2] == 1); /* the card value is kept */
 
     static uint8_t lau1[LAUNCHER_SIZE], sav1[SAVEDATA_SIZE];
     memcpy(lau1, lau, sizeof lau);

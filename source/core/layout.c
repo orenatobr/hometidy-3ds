@@ -91,12 +91,10 @@ static void folder_name(const uint8_t *launcher, int idx, char *out, size_t cap)
 static size_t collect(uint8_t *lau, uint8_t *sav, const NameDB *names, Entry *out)
 {
     size_t n = 0;
-    int card = lau[L_CARD] | lau[L_CARD + 1] << 8;
     struct { uint8_t *buf; size_t tid, pos, fol; } files[2] = {
         {lau, L_TITLES, L_POS, L_FOLDER_IDX}, {sav, S_TITLES, S_POS, S_FOLDER_IDX}};
     for (int f = 0; f < 2; f++) {
         for (int i = 0; i < LAYOUT_SLOTS; i++) {
-            if (f == 0 && i == card) continue;
             uint64_t tid = rd64(files[f].buf + files[f].tid + 8 * (size_t)i);
             int pos = rd16s(files[f].buf + files[f].pos + 2 * (size_t)i);
             int folder = (int8_t)files[f].buf[files[f].fol + (size_t)i];
@@ -192,8 +190,7 @@ LayoutStatus layout_sort(uint8_t *launcher, size_t launcher_len, uint8_t *save, 
         else n_[nn++] = &e[i];
     }
     nslots += nf; /* folders take cells too */
-    int card = lau[L_CARD] | lau[L_CARD + 1] << 8;
-    int reserved = card < LAYOUT_SLOTS ? rd16s(lau + L_POS + 2 * (size_t)card) : -1;
+    int reserved = lau[L_CARD] | lau[L_CARD + 1] << 8; /* a cell, not an entry: HOME draws the game card there */
     for (int i = 0, cell = 0; i < nslots; i++, cell++) {
         if (cell == reserved) cell++;
         slots[i] = cell;
@@ -262,12 +259,10 @@ size_t layout_rows(const uint8_t *al, const uint8_t *as, const uint8_t *bl, cons
 {
     static Item items[2 * LAYOUT_SLOTS];
     size_t n = 0;
-    int card = al[L_CARD] | al[L_CARD + 1] << 8;
     struct { const uint8_t *a, *b; size_t tid, pos, fol; } f[2] = {
         {al, bl, L_TITLES, L_POS, L_FOLDER_IDX}, {as, bs, S_TITLES, S_POS, S_FOLDER_IDX}};
     for (int x = 0; x < 2; x++)
         for (int i = 0; i < LAYOUT_SLOTS; i++) {
-            if (x == 0 && i == card) continue;
             uint64_t tid = rd64(f[x].a + f[x].tid + 8 * (size_t)i);
             int pos = rd16s(f[x].a + f[x].pos + 2 * (size_t)i);
             if (tid == TID_EMPTY || pos < 0) continue;
@@ -328,11 +323,9 @@ size_t layout_rows(const uint8_t *al, const uint8_t *as, const uint8_t *bl, cons
 size_t layout_unnamed_count(const uint8_t *launcher, const uint8_t *save, const NameDB *names)
 {
     size_t c = 0;
-    int card = launcher[L_CARD] | launcher[L_CARD + 1] << 8;
     for (int x = 0; x < 2; x++) {
         const uint8_t *b = x ? save : launcher;
         for (int i = 0; i < LAYOUT_SLOTS; i++) {
-            if (x == 0 && i == card) continue;
             uint64_t tid = rd64(b + (x ? S_TITLES : L_TITLES) + 8 * (size_t)i);
             int pos = rd16s(b + (x ? S_POS : L_POS) + 2 * (size_t)i);
             uint32_t hi = (uint32_t)(tid >> 32);

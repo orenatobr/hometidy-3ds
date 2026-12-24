@@ -177,7 +177,8 @@ LayoutStatus layout_sort(uint8_t *launcher, size_t launcher_len, uint8_t *save, 
     }
 
     /* Top level: system apps by title id, unnamed by title id, named alphabetically, then
-     * folders alphabetically, reusing exactly the positions already in use. */
+     * folders alphabetically, packed from cell 0 so no empty cell is left between them. The
+     * cell of the game card is skipped. */
     const void **s_ = v, **u_ = v + n, **n_ = v + 2 * n;
     size_t ns = 0, nu = 0, nn = 0;
     static int slots[2 * LAYOUT_SLOTS + LAYOUT_FOLDERS];
@@ -190,8 +191,13 @@ LayoutStatus layout_sort(uint8_t *launcher, size_t launcher_len, uint8_t *save, 
         else if (!e[i].nm) u_[nu++] = &e[i];
         else n_[nn++] = &e[i];
     }
-    for (int i = 0; i < nf; i++) slots[nslots++] = folders[i].pos;
-    qsort(slots, (size_t)nslots, sizeof(int), cmp_int);
+    nslots += nf; /* folders take cells too */
+    int card = lau[L_CARD] | lau[L_CARD + 1] << 8;
+    int reserved = card < LAYOUT_SLOTS ? rd16s(lau + L_POS + 2 * (size_t)card) : -1;
+    for (int i = 0, cell = 0; i < nslots; i++, cell++) {
+        if (cell == reserved) cell++;
+        slots[i] = cell;
+    }
     sort_ptrs(s_, ns, cmp_tid);
     sort_ptrs(u_, nu, cmp_tid);
     sort_ptrs(n_, nn, cmp_name);

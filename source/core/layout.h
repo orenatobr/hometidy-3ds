@@ -28,9 +28,10 @@ typedef enum {
 /** Sort the layout in place.
  *
  *  System apps come first by title id, then apps with no known name by title id, then named
- *  apps alphabetically, then folders alphabetically. Inside each folder titles are packed from
- *  slot 0 (unnamed by their old position, then named alphabetically). The game card slot never
- *  moves and the set of positions in use at the top level never changes.
+ *  apps alphabetically, then folders alphabetically. Empty cells are closed: the top level is
+ *  packed from cell 0, and inside each folder titles are packed from slot 0 (unnamed by their
+ *  old position, then named alphabetically). The game card slot never moves and its cell is
+ *  skipped.
  *
  *  @return LAYOUT_OK, or an error with both buffers left untouched.
  */

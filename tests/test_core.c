@@ -173,14 +173,14 @@ static void test_layout(void)
     memcpy(sav0, sav, sizeof sav);
 
     CHECK(layout_sort(lau, LAUNCHER_SIZE, sav, SAVEDATA_SIZE, &db) == LAYOUT_OK);
-    /* used top level positions were 3,4,5,6,7,8,9 and stay the same set */
-    CHECK(pos_of(sav, 4) == 3);  /* system app */
-    CHECK(pos_of(sav, 5) == 4);  /* unknown */
-    CHECK(pos_of(sav, 2) == 5);  /* Alpha Game */
-    CHECK(pos_of(sav, 3) == 6);  /* The Beta Game */
-    CHECK(pos_of(sav, 1) == 7);  /* Zebra Game */
-    CHECK(rd16s(lau + L_FOLDER_POS + 2) == 8); /* Alpha folder */
-    CHECK(rd16s(lau + L_FOLDER_POS) == 9);     /* Zeta folder */
+    /* top level positions were 3..9 (cells 0 to 2 empty): the empty cells are closed */
+    CHECK(pos_of(sav, 4) == 0);  /* system app */
+    CHECK(pos_of(sav, 5) == 1);  /* unknown */
+    CHECK(pos_of(sav, 2) == 2);  /* Alpha Game */
+    CHECK(pos_of(sav, 3) == 3);  /* The Beta Game */
+    CHECK(pos_of(sav, 1) == 4);  /* Zebra Game */
+    CHECK(rd16s(lau + L_FOLDER_POS + 2) == 5); /* Alpha folder */
+    CHECK(rd16s(lau + L_FOLDER_POS) == 6);     /* Zeta folder */
     CHECK(pos_of(sav, 7) == 0 && pos_of(sav, 6) == 1); /* Ann, Zed packed from 0 */
 
     /* only position bytes may change */
@@ -198,8 +198,8 @@ static void test_layout(void)
 
     static LayoutRow rows[64];
     size_t n = layout_rows(lau, sav, lau0, sav0, &db, rows, 64);
-    CHECK(n >= 9 && strcmp(rows[2].label, "Alpha Game") == 0 && !rows[2].moved);
-    CHECK(strcmp(rows[3].label, "The Beta Game") == 0 && rows[3].moved); /* 4 -> 6 */
+    CHECK(n >= 9 && strcmp(rows[2].label, "Alpha Game") == 0 && rows[2].moved); /* 5 -> 2 */
+    CHECK(strcmp(rows[3].label, "The Beta Game") == 0 && rows[3].moved); /* 4 -> 3 */
     CHECK(layout_unnamed_count(lau, sav, &db) == 1);
     CHECK(layout_has_title(lau, sav, 0x1002) && !layout_has_title(lau, sav, 0x4242));
     CHECK(layout_folder_of(lau, sav, 0x1002) == -1 && layout_folder_of(lau, sav, 0x2001) == 0 && layout_folder_of(lau, sav, 0x4242) == -1);
@@ -207,6 +207,33 @@ static void test_layout(void)
     size_t first, last;
     CHECK(layout_diff_span(lau0, lau, LAUNCHER_SIZE, &first, &last) && first <= last);
     CHECK(!layout_diff_span(lau, lau, LAUNCHER_SIZE, &first, &last));
+}
+
+/* Empty cells between titles are closed, and the cell of the game card is never taken. */
+static void test_layout_gaps(void)
+{
+    static uint8_t lau[LAUNCHER_SIZE], sav[SAVEDATA_SIZE];
+    static NameDB db;
+    blank(lau, sav);
+    namedb_set(&db, 0x1001, "Cc");
+    namedb_set(&db, 0x1002, "Aa");
+    namedb_set(&db, 0x1003, "Bb");
+    wr16(lau + L_POS, 1); /* the game card sits in cell 1 */
+    set_title(sav, 1, 0x1001, 2, -1);
+    set_title(sav, 2, 0x1002, 7, -1); /* big gaps between titles */
+    set_title(sav, 3, 0x1003, 30, -1);
+    set_folder(lau, 0, "Zz", 12);
+
+    CHECK(layout_sort(lau, LAUNCHER_SIZE, sav, SAVEDATA_SIZE, &db) == LAYOUT_OK);
+    CHECK(pos_of(sav, 2) == 0 && pos_of(sav, 3) == 2 && pos_of(sav, 1) == 3); /* cell 1 skipped */
+    CHECK(rd16s(lau + L_FOLDER_POS) == 4);
+    CHECK(rd16s(lau + L_POS) == 1); /* the card stays */
+
+    static uint8_t lau1[LAUNCHER_SIZE], sav1[SAVEDATA_SIZE];
+    memcpy(lau1, lau, sizeof lau);
+    memcpy(sav1, sav, sizeof sav);
+    CHECK(layout_sort(lau, LAUNCHER_SIZE, sav, SAVEDATA_SIZE, &db) == LAYOUT_OK);
+    CHECK(memcmp(lau, lau1, sizeof lau) == 0 && memcmp(sav, sav1, sizeof sav) == 0);
 }
 
 static void test_layout_rejects(void)
@@ -338,6 +365,7 @@ int main(void)
     test_n64_release_order();
     test_smdh_title();
     test_layout();
+    test_layout_gaps();
     test_layout_rejects();
     test_icon();
     test_store_layout();

@@ -17,6 +17,9 @@ IFS=. read -r v_major v_minor v_micro <<EOF
 $version
 EOF
 
+# The version in the app comes from the ELF: refuse a stale build (make did not rebuild after a VERSION bump).
+grep -aqF "v$version" hometidy.elf || { echo "hometidy.elf does not contain v$version: run make again" >&2; exit 1; }
+
 bannertool makebanner -i meta/banner.png -a meta/audio.wav -o "$out/banner.bnr"
 bannertool makesmdh -s "HomeTidy" -l "Sort HOME, mark finished games" -p "orenatobr" -i meta/icon.png -o "$out/icon.icn"
 

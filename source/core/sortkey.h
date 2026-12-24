@@ -12,6 +12,10 @@
  *  Tags in () and [] are dropped, ", The" and a leading "The " are ignored, everything
  *  that is not a letter or digit becomes one space, and letters are lowercased.
  *
+ *  Listed Nintendo 64 series (Turok, Zelda, Pokemon, Banjo, Castlevania) are filed under the
+ *  series name followed by the release date, so a series is alphabetical against other games
+ *  and chronological inside: "turok 199703 turok dinosaur hunter".
+ *
  *  @param title Title in UTF-8.
  *  @param out   Destination buffer.
  *  @param cap   Size of @p out in bytes (at least 1).

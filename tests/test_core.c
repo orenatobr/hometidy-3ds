@@ -63,6 +63,78 @@ static void test_sortkey(void)
     CHECK(sk_order("Game (EU)", "game", "Game (US)", "game") < 0); /* tie: title decides */
 }
 
+typedef struct { char name[96]; char key[96]; } Titled;
+
+static int cmp_titled(const void *a, const void *b)
+{
+    const Titled *x = a, *y = b;
+    return sk_order(x->name, x->key, y->name, y->key);
+}
+
+/* Sort `names` (given in any order) and check they come out as `expect`. */
+static void check_order(const char *const *names, const char *const *expect, size_t n)
+{
+    Titled t[64];
+    for (size_t i = 0; i < n; i++) {
+        snprintf(t[i].name, sizeof t[i].name, "%s", names[i]);
+        sk_normalize(t[i].name, t[i].key, sizeof t[i].key);
+    }
+    qsort(t, n, sizeof t[0], cmp_titled);
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(t[i].name, expect[i]) != 0) {
+            printf("FAIL order[%zu]: got '%s', want '%s'\n", i, t[i].name, expect[i]);
+            failures++;
+        }
+    }
+}
+
+/* Nintendo 64 titles: A to Z by series, then release date inside a series. */
+static void test_n64_release_order(void)
+{
+    /* The 30 No-Intro names in ~/Downloads, in the order they are expected to appear on HOME. */
+    static const char *const expect[] = {
+        "Banjo-Kazooie (USA) (Rev 1)", "Banjo-Tooie (USA)", "Bomberman 64 (USA)",
+        "Castlevania (USA) (Rev 2)", "Castlevania - Legacy of Darkness (USA)",
+        "Conker's Bad Fur Day (USA)", "Diddy Kong Racing (USA) (En,Fr) (Rev 1)", "Donkey Kong 64 (USA)",
+        "Earthworm Jim 3D (USA)", "F-Zero X (USA)", "GoldenEye 007 (USA)", "Jet Force Gemini (USA)",
+        "Killer Instinct Gold (USA) (Rev 2)", "Kirby 64 - The Crystal Shards (USA)",
+        "Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)", "Legend of Zelda, The - Majora's Mask (USA)",
+        "Mario Kart 64 (USA)", "Mischief Makers (USA) (Rev 1)",
+        "Ogre Battle 64 - Person of Lordly Caliber (USA) (Rev 1)", "Paper Mario (USA)",
+        "Pokemon Snap (USA)", "Pokemon Stadium (USA) (Rev 2)", "Pokemon Stadium 2 (USA)",
+        "Star Fox 64 (USA) (Rev 1)", "Super Mario 64 (USA)",
+        "Turok - Dinosaur Hunter (USA) (Rev 2)", "Turok 2 - Seeds of Evil (USA) (Rev 1)",
+        "Turok - Rage Wars (USA) (Rev 1)", "Turok 3 - Shadow of Oblivion (USA)", "Yoshi's Story (USA) (En,Ja)",
+    };
+    enum { N = sizeof expect / sizeof expect[0] };
+    const char *rev[N];
+    for (size_t i = 0; i < N; i++) rev[i] = expect[N - 1 - i]; /* worst case input order */
+    check_order(rev, expect, N);
+
+    /* HOME shows the cleaner names of the injects, with accents and "The" in front. */
+    static const char *const home_in[] = {
+        "Turok 3: Shadow of Oblivion", "The Legend of Zelda: Majora's Mask", "Pok\xC3\xA9mon Stadium 2",
+        "Turok: Dinosaur Hunter", "The Legend of Zelda: Ocarina of Time", "Pok\xC3\xA9mon Snap", "Turok 2: Seeds of Evil",
+        "Pok\xC3\xA9mon Stadium", "Turok: Rage Wars",
+    };
+    static const char *const home_out[] = {
+        "The Legend of Zelda: Ocarina of Time", "The Legend of Zelda: Majora's Mask", "Pok\xC3\xA9mon Snap",
+        "Pok\xC3\xA9mon Stadium", "Pok\xC3\xA9mon Stadium 2", "Turok: Dinosaur Hunter", "Turok 2: Seeds of Evil",
+        "Turok: Rage Wars", "Turok 3: Shadow of Oblivion",
+    };
+    check_order(home_in, home_out, 9);
+
+    /* A series stays alphabetical against other games, and unknown titles are untouched. */
+    static const char *const mixed_in[] = { "Turok Evolution", "Zelda II", "Turok 2: Seeds of Evil", "Another Game", "Zzz" };
+    static const char *const mixed_out[] = { "Another Game", "Turok 2: Seeds of Evil", "Turok Evolution", "Zelda II", "Zzz" };
+    check_order(mixed_in, mixed_out, 5);
+
+    /* Titles outside the table keep the plain key. */
+    char k[96];
+    sk_normalize("Pok\xC3\xA9mon: Black 2!", k, sizeof k);
+    CHECK(strcmp(k, "pok mon black 2") == 0);
+}
+
 static void test_smdh_title(void)
 {
     static uint8_t smdh[SMDH_SIZE];
@@ -101,14 +173,14 @@ static void test_layout(void)
     memcpy(sav0, sav, sizeof sav);
 
     CHECK(layout_sort(lau, LAUNCHER_SIZE, sav, SAVEDATA_SIZE, &db) == LAYOUT_OK);
-    /* used top level positions were 3,4,5,6,7,8,9 and stay the same set */
-    CHECK(pos_of(sav, 4) == 3);  /* system app */
-    CHECK(pos_of(sav, 5) == 4);  /* unknown */
-    CHECK(pos_of(sav, 2) == 5);  /* Alpha Game */
-    CHECK(pos_of(sav, 3) == 6);  /* The Beta Game */
-    CHECK(pos_of(sav, 1) == 7);  /* Zebra Game */
-    CHECK(rd16s(lau + L_FOLDER_POS + 2) == 8); /* Alpha folder */
-    CHECK(rd16s(lau + L_FOLDER_POS) == 9);     /* Zeta folder */
+    /* top level positions were 3..9 (cells 0 to 2 empty): the empty cells are closed */
+    CHECK(pos_of(sav, 4) == 0);  /* system app */
+    CHECK(pos_of(sav, 5) == 1);  /* unknown */
+    CHECK(pos_of(sav, 2) == 2);  /* Alpha Game */
+    CHECK(pos_of(sav, 3) == 3);  /* The Beta Game */
+    CHECK(pos_of(sav, 1) == 4);  /* Zebra Game */
+    CHECK(rd16s(lau + L_FOLDER_POS + 2) == 5); /* Alpha folder */
+    CHECK(rd16s(lau + L_FOLDER_POS) == 6);     /* Zeta folder */
     CHECK(pos_of(sav, 7) == 0 && pos_of(sav, 6) == 1); /* Ann, Zed packed from 0 */
 
     /* only position bytes may change */
@@ -126,8 +198,8 @@ static void test_layout(void)
 
     static LayoutRow rows[64];
     size_t n = layout_rows(lau, sav, lau0, sav0, &db, rows, 64);
-    CHECK(n >= 9 && strcmp(rows[2].label, "Alpha Game") == 0 && !rows[2].moved);
-    CHECK(strcmp(rows[3].label, "The Beta Game") == 0 && rows[3].moved); /* 4 -> 6 */
+    CHECK(n >= 9 && strcmp(rows[2].label, "Alpha Game") == 0 && rows[2].moved); /* 5 -> 2 */
+    CHECK(strcmp(rows[3].label, "The Beta Game") == 0 && rows[3].moved); /* 4 -> 3 */
     CHECK(layout_unnamed_count(lau, sav, &db) == 1);
     CHECK(layout_has_title(lau, sav, 0x1002) && !layout_has_title(lau, sav, 0x4242));
     CHECK(layout_folder_of(lau, sav, 0x1002) == -1 && layout_folder_of(lau, sav, 0x2001) == 0 && layout_folder_of(lau, sav, 0x4242) == -1);
@@ -135,6 +207,33 @@ static void test_layout(void)
     size_t first, last;
     CHECK(layout_diff_span(lau0, lau, LAUNCHER_SIZE, &first, &last) && first <= last);
     CHECK(!layout_diff_span(lau, lau, LAUNCHER_SIZE, &first, &last));
+}
+
+/* Empty cells between titles are closed, and the cell of the game card is never taken. */
+static void test_layout_gaps(void)
+{
+    static uint8_t lau[LAUNCHER_SIZE], sav[SAVEDATA_SIZE];
+    static NameDB db;
+    blank(lau, sav);
+    namedb_set(&db, 0x1001, "Cc");
+    namedb_set(&db, 0x1002, "Aa");
+    namedb_set(&db, 0x1003, "Bb");
+    wr16(lau + L_POS, 1); /* the game card sits in cell 1 */
+    set_title(sav, 1, 0x1001, 2, -1);
+    set_title(sav, 2, 0x1002, 7, -1); /* big gaps between titles */
+    set_title(sav, 3, 0x1003, 30, -1);
+    set_folder(lau, 0, "Zz", 12);
+
+    CHECK(layout_sort(lau, LAUNCHER_SIZE, sav, SAVEDATA_SIZE, &db) == LAYOUT_OK);
+    CHECK(pos_of(sav, 2) == 0 && pos_of(sav, 3) == 2 && pos_of(sav, 1) == 3); /* cell 1 skipped */
+    CHECK(rd16s(lau + L_FOLDER_POS) == 4);
+    CHECK(rd16s(lau + L_POS) == 1); /* the card stays */
+
+    static uint8_t lau1[LAUNCHER_SIZE], sav1[SAVEDATA_SIZE];
+    memcpy(lau1, lau, sizeof lau);
+    memcpy(sav1, sav, sizeof sav);
+    CHECK(layout_sort(lau, LAUNCHER_SIZE, sav, SAVEDATA_SIZE, &db) == LAYOUT_OK);
+    CHECK(memcmp(lau, lau1, sizeof lau) == 0 && memcmp(sav, sav1, sizeof sav) == 0);
 }
 
 static void test_layout_rejects(void)
@@ -263,8 +362,10 @@ static void test_store_icons(void)
 int main(void)
 {
     test_sortkey();
+    test_n64_release_order();
     test_smdh_title();
     test_layout();
+    test_layout_gaps();
     test_layout_rejects();
     test_icon();
     test_store_layout();

@@ -124,6 +124,24 @@ static void test_n64_release_order(void)
     };
     check_order(home_in, home_out, 9);
 
+    /* Names exactly as HOME shows them on a real console (names.txt): HOME cuts them at 32 bytes,
+     * and the GBA and 3DS games of the same series are installed next to the N64 ones. */
+    static const char *const real_in[] = {
+        "Castlevania: Harmony of Dissonance", "The Legend of Zelda: Oracle of Ages", "Majora's Mask 3D",
+        "The Legend of Zelda - Majora's M", "Banjo-Kazooie: Grunty's Revenge", "Banjo-Tooie",
+        "Castlevania - Legacy of Darkness", "The Legend of Zelda - Ocarina of", "The Legend of Zelda",
+        "Castlevania: Aria of Sorrow", "Banjo-Kazooie", "Ocarina of Time 3D", "Castlevania",
+        "The Legend of Zelda: The Minish Cap",
+    };
+    static const char *const real_out[] = {
+        "Banjo-Kazooie", "Banjo-Tooie", "Banjo-Kazooie: Grunty's Revenge",
+        "Castlevania", "Castlevania - Legacy of Darkness", "Castlevania: Aria of Sorrow",
+        "Castlevania: Harmony of Dissonance", "The Legend of Zelda", "The Legend of Zelda - Ocarina of",
+        "The Legend of Zelda - Majora's M", "The Legend of Zelda: Oracle of Ages",
+        "The Legend of Zelda: The Minish Cap", "Majora's Mask 3D", "Ocarina of Time 3D",
+    };
+    check_order(real_in, real_out, 14);
+
     /* A series stays alphabetical against other games, and unknown titles are untouched. */
     static const char *const mixed_in[] = { "Turok Evolution", "Zelda II", "Turok 2: Seeds of Evil", "Another Game", "Zzz" };
     static const char *const mixed_out[] = { "Another Game", "Turok 2: Seeds of Evil", "Turok Evolution", "Zelda II", "Zzz" };

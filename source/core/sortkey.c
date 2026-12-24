@@ -48,9 +48,12 @@ static size_t drop_tail_article(char *s, size_t len)
 
 /* Nintendo 64 games that belong to a series. Alphabetical order puts "Turok 2" before "Turok:
  * Dinosaur Hunter" and "Majora's Mask" before "Ocarina of Time", so these are filed under the
- * series name and ordered by North American release (YYYYMM) instead. A needle matches whole
- * words of the normalized title; a leading '=' means the whole title. The first match wins, so
- * longer needles come first. Titles not listed here keep their plain key. */
+ * series name and ordered by North American release (YYYYMM) instead. Only the relative order
+ * inside a series is used. A needle matches whole words of the normalized title; a leading '='
+ * means the whole title. The first match wins, so longer needles come first. Titles not listed
+ * here keep their plain key. Needles follow the names HOME shows, which it cuts at 32 bytes
+ * ("The Legend of Zelda - Ocarina of"), and keep the GBA and 3DS games of a series (Grunty's
+ * Revenge, Ocarina of Time 3D) out of the N64 entries. */
 typedef struct {
     const char *needle;
     const char *series;
@@ -58,20 +61,20 @@ typedef struct {
 } N64Entry;
 
 static const N64Entry N64_SERIES[] = {
-    {"banjo kazooie", "banjo", "199806"},
+    {"=banjo kazooie", "banjo", "199806"},
     {"banjo tooie", "banjo", "200011"},
     {"=castlevania", "castlevania", "199901"},
     {"castlevania legacy of darkness", "castlevania", "199911"},
-    {"ocarina of time", "legend of zelda", "199811"},
-    {"majora", "legend of zelda", "200010"},
+    {"legend of zelda ocarina of", "legend of zelda", "199811"},
+    {"legend of zelda majora", "legend of zelda", "200010"},
     {"pokemon snap", "pok mon", "199906"},
     {"pok mon snap", "pok mon", "199906"},
     {"pokemon stadium 2", "pok mon", "200103"},
     {"pok mon stadium 2", "pok mon", "200103"},
     {"pokemon stadium", "pok mon", "200002"},
     {"pok mon stadium", "pok mon", "200002"},
-    {"=turok", "turok", "199703"},
-    {"dinosaur hunter", "turok", "199703"},
+    {"=turok", "turok", "199702"},
+    {"dinosaur hunter", "turok", "199702"},
     {"turok 2", "turok", "199812"},
     {"rage wars", "turok", "199903"},
     {"turok 3", "turok", "200011"},

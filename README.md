@@ -40,7 +40,7 @@ The order is:
 
 1. system apps and the DS launcher, by title id;
 2. titles whose name is unknown, by title id;
-3. named titles, A to Z, ignoring case, punctuation, tags in `()` and `[]`, and a leading "The" or trailing ", The". Numbers sort by value, so "Zero 2" comes before "Zero 10";
+3. named titles, A to Z, ignoring case, punctuation, tags in `()` and `[]`, and a leading "The" or trailing ", The". Numbers sort by value, so "Zero 2" comes before "Zero 10". A few Nintendo 64 series (Banjo, Castlevania, Zelda, Pokemon, Turok) are filed under the series name and ordered by release date inside it, so Zelda goes Ocarina of Time then Majora's Mask, and Turok goes Dinosaur Hunter, Turok 2, Rage Wars, Turok 3. The list is the `N64_SERIES` table in `source/core/sortkey.c`; titles not in it sort by plain name;
 4. folders, A to Z.
 
 The game card slot never moves. Positions already in use at the top level are reused, so the layout works with any grid size and running the app twice gives the same result.

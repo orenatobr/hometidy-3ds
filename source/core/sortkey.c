@@ -1,10 +1,11 @@
 #include "sortkey.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
-#define TMP_MAX 512
+#define KEY_TMP_MAX 512
 
 static int is_word(unsigned char c) { return isalnum(c) || c == '_' || c >= 0x80; }
 
@@ -12,7 +13,7 @@ static int is_word(unsigned char c) { return isalnum(c) || c == '_' || c >= 0x80
 static size_t drop_tags(const char *s, char *out)
 {
     size_t n = 0;
-    while (*s && n < TMP_MAX - 1) {
+    while (*s && n < KEY_TMP_MAX - 1) {
         char close = *s == '(' ? ')' : *s == '[' ? ']' : 0;
         const char *end = close ? strchr(s + 1, close) : NULL;
         if (end) {
@@ -45,9 +46,66 @@ static size_t drop_tail_article(char *s, size_t len)
     return w;
 }
 
+/* Nintendo 64 games that belong to a series. Alphabetical order puts "Turok 2" before "Turok:
+ * Dinosaur Hunter" and "Majora's Mask" before "Ocarina of Time", so these are filed under the
+ * series name and ordered by North American release (YYYYMM) instead. A needle matches whole
+ * words of the normalized title; a leading '=' means the whole title. The first match wins, so
+ * longer needles come first. Titles not listed here keep their plain key. */
+typedef struct {
+    const char *needle;
+    const char *series;
+    const char *release;
+} N64Entry;
+
+static const N64Entry N64_SERIES[] = {
+    {"banjo kazooie", "banjo", "199806"},
+    {"banjo tooie", "banjo", "200011"},
+    {"=castlevania", "castlevania", "199901"},
+    {"castlevania legacy of darkness", "castlevania", "199911"},
+    {"ocarina of time", "legend of zelda", "199811"},
+    {"majora", "legend of zelda", "200010"},
+    {"pokemon snap", "pok mon", "199906"},
+    {"pok mon snap", "pok mon", "199906"},
+    {"pokemon stadium 2", "pok mon", "200103"},
+    {"pok mon stadium 2", "pok mon", "200103"},
+    {"pokemon stadium", "pok mon", "200002"},
+    {"pok mon stadium", "pok mon", "200002"},
+    {"=turok", "turok", "199703"},
+    {"dinosaur hunter", "turok", "199703"},
+    {"turok 2", "turok", "199812"},
+    {"rage wars", "turok", "199903"},
+    {"turok 3", "turok", "200011"},
+};
+
+/* True when @p needle occurs in @p key on word boundaries (or equals it, for "=needle"). */
+static int matches(const char *key, const char *needle)
+{
+    if (*needle == '=') return strcmp(key, needle + 1) == 0;
+    size_t len = strlen(needle);
+    for (const char *p = strstr(key, needle); p; p = strstr(p + 1, needle)) {
+        if ((p == key || p[-1] == ' ') && (p[len] == '\0' || p[len] == ' ')) return 1;
+    }
+    return 0;
+}
+
+/* Rewrite @p key as "<series> <release> <key>" when it is a listed N64 title. The release is a
+ * digit run, which sk_compare orders by value and before any text. */
+static void file_under_series(char *key, size_t cap)
+{
+    for (size_t i = 0; i < sizeof N64_SERIES / sizeof N64_SERIES[0]; i++) {
+        const N64Entry *e = &N64_SERIES[i];
+        if (!matches(key, e->needle)) continue;
+        char out[KEY_TMP_MAX];
+        int n = snprintf(out, sizeof out, "%s %s %s", e->series, e->release, key);
+        if (n < 0) return;
+        snprintf(key, cap, "%s", out);
+        return;
+    }
+}
+
 void sk_normalize(const char *title, char *out, size_t cap)
 {
-    char tmp[TMP_MAX];
+    char tmp[KEY_TMP_MAX];
     size_t len = drop_tail_article(tmp, drop_tags(title, tmp));
 
     char *p = tmp;
@@ -67,6 +125,7 @@ void sk_normalize(const char *title, char *out, size_t cap)
         }
     }
     out[n] = '\0';
+    file_under_series(out, cap);
 }
 
 static int is_digit(char c) { return c >= '0' && c <= '9'; }

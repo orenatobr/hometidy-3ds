@@ -65,6 +65,8 @@ DEPENDS := $(OFILES:.o=.d)
 
 $(OUTPUT).3dsx: $(OUTPUT).elf $(OUTPUT).smdh
 $(OUTPUT).elf: $(OFILES)
+# HT_VERSION is a compiler flag, so a new VERSION must rebuild the objects that carry it.
+$(OFILES): $(TOPDIR)/VERSION
 
 -include $(DEPENDS)
 

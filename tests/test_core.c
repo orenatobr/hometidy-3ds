@@ -676,12 +676,18 @@ static void test_plan(void)
     CHECK(!p.set);
 
     /* the background service: a heartbeat of the last 2.5 minutes means it runs; one from the future
-     * (console clock set back) or none at all does not */
-    CHECK(!plan_heartbeat_fresh(1000000, 1000000 + 10 * 60 * MIN));
-    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 60000));
-    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 149999) && !plan_heartbeat_fresh(1000000, 1000000 + 150000));
-    CHECK(plan_heartbeat_fresh(1000000, 1000000 - 2999) && !plan_heartbeat_fresh(1000000, 1000000 - 3000));
-    CHECK(!plan_heartbeat_fresh(0, 1000));
+     * (console clock set back) or none at all does not. Console up for a long time: UP. */
+    const int64_t UP = 1000LL * 60 * MIN;
+    CHECK(!plan_heartbeat_fresh(1000000, 1000000 + 10 * 60 * MIN, UP));
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 60000, UP));
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 149999, UP) && !plan_heartbeat_fresh(1000000, 1000000 + 150000, UP));
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 - 2999, UP) && !plan_heartbeat_fresh(1000000, 1000000 - 3000, UP));
+    CHECK(!plan_heartbeat_fresh(0, 1000, UP));
+    /* a heartbeat older than this boot is the last boot's service, gone with it: seen on the console, where a
+     * reboot 90 s after a shutdown made the launcher think the service was still running and skip it */
+    CHECK(!plan_heartbeat_fresh(1000000, 1000000 + 90000, 20000)); /* written 90 s ago, console up 20 s */
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 10000, 20000));  /* written 10 s ago, console up 20 s */
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 22999, 20000) && !plan_heartbeat_fresh(1000000, 1000000 + 23000, 20000));
 
     /* Tokyo has no daylight saving: no set from 2026-01 to 2026-07 on a steady clock */
     const TzZone *jp = tz_zone(tz_country(1), 0);

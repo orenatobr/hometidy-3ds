@@ -21,8 +21,9 @@ Plan plan_console(const PlanAnchor *a, const TzZone *z, int64_t tick_ms, int64_t
     return p;
 }
 
-bool plan_heartbeat_fresh(int64_t heartbeat_ms, int64_t console_ms)
+bool plan_heartbeat_fresh(int64_t heartbeat_ms, int64_t console_ms, int64_t uptime_ms)
 {
     int64_t age = console_ms - heartbeat_ms;
-    return heartbeat_ms > 0 && age > -PLAN_ANCHOR_SLACK_MS && age < PLAN_HEARTBEAT_MAX_MS;
+    return heartbeat_ms > 0 && age > -PLAN_ANCHOR_SLACK_MS && age < PLAN_HEARTBEAT_MAX_MS &&
+           age < uptime_ms + PLAN_ANCHOR_SLACK_MS; /* written since this boot: an older one is the last boot's service */
 }

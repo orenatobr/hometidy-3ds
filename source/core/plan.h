@@ -43,6 +43,6 @@ Plan plan_console(const PlanAnchor *a, const TzZone *z, int64_t tick_ms, int64_t
 /** The background service writes its console time every minute. A heartbeat newer than this, and
  *  not from the future, means it is running. */
 #define PLAN_HEARTBEAT_MAX_MS (150 * 1000LL)
-bool plan_heartbeat_fresh(int64_t heartbeat_ms, int64_t console_ms);
+bool plan_heartbeat_fresh(int64_t heartbeat_ms, int64_t console_ms, int64_t uptime_ms);
 
 #endif

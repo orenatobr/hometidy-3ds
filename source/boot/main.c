@@ -19,11 +19,13 @@
 #define HBMENU_ARG0 "sdmc:/3ds/HomeTidy/hbmenu.3dsx"
 #define LOG_PATH "sdmc:/3ds/HomeTidy/boot.log"
 
-/* Luma3DS's hb:ldr (what hbmenu uses): name the 3DSX the next launch of this title loads. */
+/* Luma3DS's hb:ldr (what hbmenu uses): name the 3DSX the next launch of this title loads. It is a
+ * kernel port, reached with svcConnectToPort like hbmenu does. srvGetServiceHandle would wait for
+ * the service manager to register it, which never happens: the first 0.6.2 launcher hung there. */
 static Result set_next_3dsx(const char *path, const char *arg0)
 {
     Handle h = 0;
-    Result rc = srvGetServiceHandle(&h, "hb:ldr");
+    Result rc = svcConnectToPort(&h, "hb:ldr");
     if (R_FAILED(rc)) return rc;
 
     static char argv[0x400]; /* u32 argc, then the argv strings, zero padded */
@@ -33,14 +35,14 @@ static Result set_next_3dsx(const char *path, const char *arg0)
 
     u32 *cmd = getThreadCommandBuffer();
     cmd[0] = IPC_MakeHeader(2, 0, 2); /* SetTarget */
-    cmd[1] = ((u32)strlen(path) + 1) << 14 | 2;
+    cmd[1] = IPC_Desc_StaticBuffer((u32)strlen(path) + 1, 0);
     cmd[2] = (u32)path;
     rc = svcSendSyncRequest(h);
     if (R_SUCCEEDED(rc)) rc = (Result)cmd[1];
     if (R_SUCCEEDED(rc)) {
         cmd = getThreadCommandBuffer();
         cmd[0] = IPC_MakeHeader(3, 0, 2); /* SetArgv */
-        cmd[1] = (u32)sizeof argv << 14 | 2 | (1 << 10);
+        cmd[1] = IPC_Desc_StaticBuffer((u32)sizeof argv, 1);
         cmd[2] = (u32)argv;
         rc = svcSendSyncRequest(h);
         if (R_SUCCEEDED(rc)) rc = (Result)cmd[1];

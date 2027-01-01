@@ -39,6 +39,14 @@ typedef struct {
     NtpStatus ntp_err;       /* why the last reply was refused */
 } ClkInfo;
 
+#ifdef HT_CLOCKD
+/** The background service only: add a line to sdmc:/3ds/HomeTidy/clockd.log (kept small), so a failure on the
+ *  console can be read from a computer. */
+void clk_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#else
+#define clk_log(...) ((void)0)
+#endif
+
 /** Read the country and saved choices, then start the thread. Safe to call once. */
 void clk_start(void);
 /** Stop the thread and free its resources. */

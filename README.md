@@ -84,6 +84,7 @@ Things to know:
 - **Nothing starts at boot by itself.** Luma3DS loads the service only when something launches it (see *Starting it at every boot* below); without that, open HomeTidy once after each boot.
 - While the service runs it is the only one that sets the clock; the app keeps showing the status and saving your choices (time zone, auto-set), which the service rereads every 30 seconds.
 - Sleep mode pauses it, as it does every process; after waking it notices the clock moved and reads the network again before touching anything.
+- **When it does not work**, read `sdmc:/3ds/HomeTidy/clockd.log` (what the service did and why it stopped, rewritten on each start) and `clockd.status`. If the service crashed, Luma3DS leaves `sd:/luma/dumps/arm11/crash_dump_*.dmp`; `python3 scripts/crashdump.py <dump> clockd.elf` names the process, the registers and the function and line of `pc` and `lr` (the ELF must come from the same build as the `.cxi`).
 - Uninstall: turn autoboot off (below), delete `sd:/luma/sysmodules/0004013000F7D402.cxi` and reboot. The service is only loaded when HomeTidy launches it, so a missing or broken file cannot stop the console from booting.
 
 #### Starting it at every boot (optional)

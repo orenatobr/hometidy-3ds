@@ -122,7 +122,7 @@ The clock was 33 s fast, was set, and read back right; `main: stopping` is the c
 
 #### Starting it at every boot (optional)
 
-No Luma3DS setting starts a custom system module by itself (Plug-n-play and HorizonM have the same limit), but Luma can autoboot a homebrew title, and that gives a hook. `clockd-boot.3dsx` is a tiny launcher: with `autoboot_mode = 3ds` Luma has HOME run `sd:/boot.3dsx` at power on (`autoboot_3ds_use_ns = 0`). The launcher starts the service, shows what it did, waits until the console has been up for 30 seconds and leaves for HOME. Hold **L** while it waits to open the homebrew menu instead. Run by hand from the homebrew menu (when the console has been up for over 2 minutes) it opens the menu again, so you can test it. If it cannot open the menu it waits for **START** instead of leaving. The 30 seconds are a guess at how long HOME needs: an earlier launcher that left at once left one console on a black screen.
+No Luma3DS setting starts a custom system module by itself (Plug-n-play and HorizonM have the same limit), but Luma can autoboot a homebrew title, and that gives a hook. `clockd-boot.3dsx` is a tiny launcher: with `autoboot_mode = 3ds` Luma has HOME run `sd:/boot.3dsx` at power on (`autoboot_3ds_use_ns = 0`). The launcher starts the service, shows what it did for 4 seconds and leaves for HOME. Hold **L** during those seconds to open the homebrew menu instead. Run by hand from the homebrew menu (when the console has been up for over 2 minutes) it opens the menu again, so you can test it. If it cannot open the menu it waits for **START** instead of leaving. The 4 seconds are short on purpose: HOME is already up when it starts the launcher (about 12 s after power on), and a 30 s wait only made the boot look stuck. An earlier launcher that drew nothing and left at once left one console on a black screen.
 
 Do it in this order, so a problem shows up while you can still see it:
 
@@ -140,7 +140,7 @@ What `on` changes on the SD card: your current `/boot.3dsx` (the homebrew menu) 
 ```
   9s launcher: up
   9s launcher: service started rc 00000000
- 30s launcher: leaving for HOME
+ 16s launcher: leaving for HOME
 ```
 
 **If the console misbehaves at boot** (black screen, or stuck):

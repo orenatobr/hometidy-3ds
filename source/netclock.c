@@ -322,6 +322,9 @@ static void reconcile(int64_t *next_set_ok, bool service_owns_clock)
         *next_set_ok = mono + (G.set_unverified ? SET_UNVERIFIED_MS : SET_RETRY_MS);
     }
     LightLock_Unlock(&G.lock);
+#ifdef HT_CLOCKD
+    if (took) status_write(); /* the old beat now looks like the future: say we are alive on the new clock */
+#endif
 }
 
 /* ---- thread ---------------------------------------------------------------------------- */

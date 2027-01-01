@@ -5,6 +5,7 @@
 #include <malloc.h>
 #include <netdb.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -116,6 +117,36 @@ static void status_write(void)
     fprintf(f, "hb=%lld\nstate=%d\nsynced_utc=%lld\nset_rc=%08X\n", (long long)console_ms(), state, synced, (unsigned)set_rc);
     fclose(f);
 }
+
+#define LOG_PATH "sdmc:/3ds/HomeTidy/clockd.log"
+#define LOG_MAX 0x4000 /* bytes per run; a new run starts the file over */
+
+void clk_log(const char *fmt, ...)
+{
+    static LightLock lk = 1; /* 1 = unlocked */
+    static bool fresh = true;
+    static unsigned used;
+    LightLock_Lock(&lk);
+    if (used < LOG_MAX) {
+        mkdir("sdmc:/3ds", 0777);
+        mkdir("sdmc:/3ds/HomeTidy", 0777);
+        FILE *f = fopen(LOG_PATH, fresh ? "w" : "a");
+        if (f) {
+            fresh = false;
+            int64_t t = console_ms() / 1000;
+            int n = fprintf(f, "%02d:%02d:%02d ", (int)(t / 3600 % 24), (int)(t / 60 % 60), (int)(t % 60));
+            va_list ap;
+            va_start(ap, fmt);
+            n += vfprintf(f, fmt, ap);
+            va_end(ap);
+            fputc('\n', f);
+            used += (unsigned)n + 1;
+            if (used >= LOG_MAX) fputs("log full\n", f);
+            fclose(f);
+        }
+    }
+    LightLock_Unlock(&lk);
+}
 #endif
 
 /* Zone from the console's state or province (CFG block 0x000B0002), -1 when it does not settle it. */
@@ -207,8 +238,13 @@ static bool query_host(const char *host, NtpSample *out)
 static bool read_network_time(NtpSample *out)
 {
     void *buf = memalign(0x1000, SOC_BUF_SIZE);
-    if (!buf) return false;
-    if (R_FAILED(socInit(buf, SOC_BUF_SIZE))) {
+    if (!buf) {
+        clk_log("ntp: no memory for the socket buffer");
+        return false;
+    }
+    Result src = socInit(buf, SOC_BUF_SIZE);
+    if (R_FAILED(src)) {
+        clk_log("ntp: socInit failed %08X", (unsigned)src);
         free(buf);
         return false;
     }
@@ -226,6 +262,7 @@ static bool read_network_time(NtpSample *out)
     }
     socExit();
     free(buf);
+    if (!ok) clk_log("ntp: no two servers agreed (%zu answered, last refusal %d)", n, (int)G.ntp_err);
     return ok;
 }
 
@@ -266,6 +303,7 @@ static void reconcile(int64_t *next_set_ok, bool service_owns_clock)
 
     Result rc = set_console_time(p.target_ms + (mono_ms() - mono));
     bool took = false;
+    clk_log("set: console %+lld ms off, ptm rc %08X", (long long)p.diff_ms, (unsigned)rc);
     for (int i = 0; R_SUCCEEDED(rc) && i < 40 && !took; i++) { /* read it back: the shared page may lag a moment */
         svcSleepThread(100 * 1000000LL);
         int64_t m2 = mono_ms(), c2 = console_ms(), want = p.target_ms + (m2 - mono);
@@ -275,6 +313,7 @@ static void reconcile(int64_t *next_set_ok, bool service_owns_clock)
     G.set_done = took;
     G.set_unverified = !took && R_SUCCEEDED(rc); /* accepted, but the console clock has not shown it yet */
     G.set_rc = R_FAILED(rc) ? (uint32_t)rc : 0;
+    clk_log("set: %s", took ? "read back right" : G.set_unverified ? "accepted, not seen yet" : "refused");
     if (took) { /* the console clock jumped: rebase the anchor on the new reading */
         int64_t m3 = mono_ms();
         G.anchor = (PlanAnchor){plan_utc(&G.anchor, m3), m3, console_ms()};
@@ -290,8 +329,10 @@ static void reconcile(int64_t *next_set_ok, bool service_owns_clock)
 static void set_state(ClkState s)
 {
     LightLock_Lock(&G.lock);
+    bool changed = G.state != s;
     G.state = s;
     LightLock_Unlock(&G.lock);
+    if (changed) clk_log("state %d", (int)s);
 }
 
 static void worker(void *arg)
@@ -324,6 +365,7 @@ static void worker(void *arg)
                     G.have = true;
                     G.state = CLK_SYNCED;
                     LightLock_Unlock(&G.lock);
+                    clk_log("ntp: synced, delay %d ms, utc %lld", (int)s.delay_ms, (long long)G.anchor.utc_ms);
                     next_sync = now + SYNC_OK_MS;
                     backoff = RETRY_MIN_MS;
                     next_check = 0;
@@ -375,6 +417,8 @@ void clk_start(void)
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
     G.thread = threadCreate(worker, NULL, THREAD_STACK, prio < 0x3F ? prio + 1 : prio, -2, false); /* a little below the UI thread */
     if (!G.thread) G.state = CLK_FAILED;
+    clk_log("start: country %s, %u zone(s), confirmed %d, apply %d, thread %s", G.country ? G.country->iso : "?",
+            G.country ? G.country->n : 0, (int)G.confirmed, (int)G.apply, G.thread ? "ok" : "FAILED");
 }
 
 void clk_stop(void)

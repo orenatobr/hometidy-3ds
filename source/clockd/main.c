@@ -13,7 +13,10 @@
 
 #define SRV_NOTIFY_TERMINATE 0x100
 
-/* A system process has no application memory to split, so take a fixed, small heap. */
+/* A system process has no application memory to split, so take a fixed, small heap.
+ * No linear heap: nothing here needs one (the socket buffer is plain heap), and on the console
+ * the kernel refused a 4 KB linear block, which made the old code svcBreak at every boot
+ * (Luma crash dump 2027-01-01, pc in svcBreak, lr in this function). */
 void __system_allocateHeaps(void)
 {
     extern char *fake_heap_start, *fake_heap_end;
@@ -21,12 +24,10 @@ void __system_allocateHeaps(void)
     u32 tmp = 0;
 
     __ctru_heap_size = 0x100000; /* the NTP socket buffer alone is 128 KB */
-    __ctru_linear_heap_size = 0x1000;
+    __ctru_linear_heap = 0;
+    __ctru_linear_heap_size = 0;
     __ctru_heap = 0x08000000;
     if (R_FAILED(svcControlMemory(&tmp, __ctru_heap, 0, __ctru_heap_size, MEMOP_ALLOC, MEMPERM_READ | MEMPERM_WRITE)))
-        svcBreak(USERBREAK_PANIC);
-    if (R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, __ctru_linear_heap_size, MEMOP_ALLOC_LINEAR,
-                                  MEMPERM_READ | MEMPERM_WRITE)))
         svcBreak(USERBREAK_PANIC);
     fake_heap_start = (char *)__ctru_heap;
     fake_heap_end = fake_heap_start + __ctru_heap_size;
@@ -51,8 +52,10 @@ int main(void)
     if (clockd_alive()) return 0; /* another copy is already running */
 
     Handle notify = 0;
-    if (R_FAILED(srvEnableNotification(&notify))) notify = 0;
+    Result nrc = srvEnableNotification(&notify);
+    if (R_FAILED(nrc)) notify = 0;
     if (notify) srvSubscribe(SRV_NOTIFY_TERMINATE);
+    clk_log("main: up, notifications %08X", (unsigned)nrc);
 
     clk_start();
     for (;;) {
@@ -63,6 +66,7 @@ int main(void)
             svcSleepThread(5ULL * 1000 * 1000 * 1000);
         }
     }
+    clk_log("main: stopping");
     clk_stop();
     return 0;
 }

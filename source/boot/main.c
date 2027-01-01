@@ -3,9 +3,11 @@
  * Installed as sdmc:/boot.3dsx with Luma's autoboot_mode = 3ds, it runs once per boot (HOME starts
  * it, autoboot_3ds_use_ns = 0). Leaving it returns to HOME. 0.6.1 left at once and one console
  * stayed on a black screen, so it now draws a line of text and stays for SHOW_S seconds before
- * leaving. That is short on purpose: HOME launched us (boot.log showed it at 12 s of uptime), so it
- * is up, and a 30 s wait in 0.6.4 only made the boot look stuck. Whether a short stay is enough
- * is seen on the console, not known. Holding L, or running it by hand from the homebrew menu
+ * leaving. It does not exit to get to HOME: on the console, a launcher that ended was started
+ * again by the system (boot.log showed it running again at 24 s with the service still the same
+ * one), a loop that never reached HOME. It calls aptJumpToHomeMenu instead, what the HOME button
+ * does: HOME comes up and the launcher stays suspended behind it. Holding L, or running it by
+ * hand from the homebrew menu
  * (uptime past BOOT_PHASE_S), opens
  * the homebrew menu it replaced, kept at sdmc:/3ds/HomeTidy/hbmenu.3dsx, instead. If it cannot hand
  * over it waits for START, visibly. What it did is in sdmc:/3ds/HomeTidy/boot.log, with uptimes.
@@ -98,6 +100,11 @@ int main(void)
             }
             show_for(1);
         }
+        if (!to_menu) {
+            LOG("launcher: jump to HOME");
+            aptJumpToHomeMenu(); /* returns when HOME resumes this app, if it ever does */
+            LOG("launcher: woken from HOME");
+        }
     }
 
     bool chained = false;
@@ -126,7 +133,7 @@ int main(void)
             }
         }
     }
-    LOG("launcher: leaving for %s", to_menu ? "the homebrew menu" : "HOME");
+    LOG("launcher: leaving");
     if (lg) fclose(lg);
     gfxExit();
     return 0;

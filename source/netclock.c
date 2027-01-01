@@ -1,0 +1,369 @@
+#include "netclock.h"
+
+#include <3ds.h>
+#include <arpa/inet.h>
+#include <malloc.h>
+#include <netdb.h>
+#include <poll.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "core/plan.h"
+#include "core/tz.h"
+
+#define CFG_PATH "sdmc:/3ds/HomeTidy/clock.cfg"
+#define SOC_BUF_SIZE 0x20000
+#define THREAD_STACK 0x8000
+#define SYNC_OK_MS (60 * 60 * 1000LL)     /* next reading after a good one */
+#define RETRY_MIN_MS (30 * 1000LL)        /* first retry after a failure, doubled up to RETRY_MAX_MS */
+#define RETRY_MAX_MS (15 * 60 * 1000LL)
+#define NO_WIFI_MS (15 * 1000LL)
+#define CHECK_MS 2000LL                   /* how often the console clock is compared with network time */
+#define SET_RETRY_MS (10 * 60 * 1000LL)   /* wait after a set that did not take, so a refusing service is not hammered */
+#define QUERY_TIMEOUT_MS 2500
+#define NTP_UNIX_MS_1900 2208988800000LL  /* osGetTime() counts from 1900 */
+#define Y2K_UNIX_MS 946684800000LL        /* ptm times count from 2000 */
+
+static const char *const HOSTS[] = {"0.pool.ntp.org", "1.pool.ntp.org", "2.pool.ntp.org",
+                                    "3.pool.ntp.org", "time.cloudflare.com", "time.nist.gov"};
+#define NHOSTS (sizeof HOSTS / sizeof *HOSTS)
+
+static struct {
+    LightLock lock;
+    Thread thread;
+    atomic_int quit, want_sync;
+    /* below: guarded by lock */
+    ClkState state;
+    bool have;       /* anchor holds a network reading */
+    PlanAnchor anchor;
+    int32_t delay_ms;
+    NtpStatus ntp_err;
+    const TzCountry *country;
+    unsigned zone_idx;
+    bool confirmed, apply, set_done;
+    uint32_t set_rc;
+    int64_t diff_ms;
+} G;
+
+static int64_t mono_ms(void) { return (int64_t)(svcGetSystemTick() * 1000ULL / SYSCLOCK_ARM11); }
+static int64_t console_ms(void) { return (int64_t)osGetTime() - NTP_UNIX_MS_1900; }
+
+/* ---- saved choices --------------------------------------------------------------------- */
+
+static void cfg_load(void)
+{
+    G.apply = true;
+    FILE *f = fopen(CFG_PATH, "r");
+    if (!f) return;
+    char line[96];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!strcmp(line, "apply=0")) G.apply = false;
+        if (!strncmp(line, "zone=", 5) && G.country)
+            for (unsigned i = 0; i < G.country->n; i++)
+                if (!strcmp(tz_zone(G.country, i)->name, line + 5)) { G.zone_idx = i; G.confirmed = true; }
+    }
+    fclose(f);
+}
+
+static void cfg_save(void)
+{
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/HomeTidy", 0777);
+    FILE *f = fopen(CFG_PATH, "w");
+    if (!f) return;
+    LightLock_Lock(&G.lock);
+    if (G.country && G.confirmed) fprintf(f, "zone=%s\n", tz_zone(G.country, G.zone_idx)->name);
+    fprintf(f, "apply=%d\n", G.apply ? 1 : 0);
+    LightLock_Unlock(&G.lock);
+    fclose(f);
+}
+
+/* Country of the console (System Settings > Profile): CFG block 0x000B0000, byte 3. */
+static const TzCountry *country_detect(void)
+{
+    uint8_t blk[4] = {0};
+    if (R_FAILED(cfguInit())) return NULL;
+    Result rc = CFGU_GetConfigInfoBlk2(sizeof blk, 0x000B0000, blk);
+    cfguExit();
+    return R_SUCCEEDED(rc) ? tz_country(blk[3]) : NULL;
+}
+
+/* ---- network --------------------------------------------------------------------------- */
+
+static uint64_t make_nonce(void)
+{
+    uint64_t n = 0;
+    if (R_FAILED(psInit())) n = 0;
+    else {
+        if (R_FAILED(PS_GenerateRandomBytes(&n, sizeof n))) n = 0;
+        psExit();
+    }
+    if (!n) { /* no random service: mix the tick counter and the clock (splitmix64) */
+        n = svcGetSystemTick() ^ ((uint64_t)osGetTime() << 22);
+        n = (n ^ (n >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        n = (n ^ (n >> 27)) * 0x94D049BB133111EBULL;
+        n ^= n >> 31;
+    }
+    return n | 1; /* never zero */
+}
+
+/* One request to one host. Only a reply from that address that echoes our nonce counts. */
+static bool query_host(const char *host, NtpSample *out)
+{
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM}, *res = NULL;
+    if (getaddrinfo(host, "123", &hints, &res) != 0 || !res) return false;
+    struct sockaddr_in to;
+    memcpy(&to, res->ai_addr, sizeof to);
+    freeaddrinfo(res);
+
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    uint8_t req[NTP_PKT_LEN], rep[NTP_PKT_LEN + 64];
+    uint64_t nonce = make_nonce();
+    ntp_request(req, nonce);
+
+    bool ok = false;
+    int64_t t1 = mono_ms();
+    if (sendto(fd, req, sizeof req, 0, (struct sockaddr *)&to, sizeof to) == (ssize_t)sizeof req) {
+        while (!atomic_load(&G.quit) && mono_ms() - t1 < QUERY_TIMEOUT_MS) {
+            struct pollfd p = {.fd = fd, .events = POLLIN};
+            int r = poll(&p, 1, 200);
+            if (r < 0) break;
+            if (r == 0) continue;
+            struct sockaddr_in from;
+            socklen_t fl = sizeof from;
+            ssize_t n = recvfrom(fd, rep, sizeof rep, 0, (struct sockaddr *)&from, &fl);
+            int64_t t4 = mono_ms();
+            if (n < 0) break;
+            if (from.sin_addr.s_addr != to.sin_addr.s_addr || from.sin_port != to.sin_port) continue; /* not the server */
+            NtpStatus st = ntp_reply(rep, (size_t)n, nonce, t4 - t1, out);
+            if (st == NTP_OK) {
+                out->at_ms = t4;
+                ok = true;
+            } else {
+                LightLock_Lock(&G.lock);
+                G.ntp_err = st;
+                LightLock_Unlock(&G.lock);
+            }
+            break;
+        }
+    }
+    close(fd);
+    return ok;
+}
+
+/* Ask servers one after another until two of them agree. */
+static bool read_network_time(NtpSample *out)
+{
+    void *buf = memalign(0x1000, SOC_BUF_SIZE);
+    if (!buf) return false;
+    if (R_FAILED(socInit(buf, SOC_BUF_SIZE))) {
+        free(buf);
+        return false;
+    }
+    NtpSample got[NHOSTS];
+    size_t n = 0;
+    bool ok = false;
+    for (size_t i = 0; i < NHOSTS && !ok && !atomic_load(&G.quit); i++) {
+        if (!query_host(HOSTS[i], &got[n])) continue;
+        n++;
+        const NtpSample *best = ntp_agree(got, n);
+        if (best) {
+            *out = *best;
+            ok = true;
+        }
+    }
+    socExit();
+    free(buf);
+    return ok;
+}
+
+/* ---- console clock --------------------------------------------------------------------- */
+
+/* Write @p local_ms (Unix-based, local) into the console: the same two calls Luma3DS's own NTP
+ * menu makes. Returns the first error. */
+static Result set_console_time(int64_t local_ms)
+{
+    Result rc = ptmSysmInit();
+    if (R_FAILED(rc)) return rc;
+    int64_t y2k = local_ms - Y2K_UNIX_MS;
+    rc = PTMSYSM_SetUserTime(y2k);
+    if (R_SUCCEEDED(rc) && R_SUCCEEDED(ptmSetsInit())) { /* best effort: HOME shows the user time either way */
+        PTMSETS_SetSystemTime(y2k);
+        ptmSetsExit();
+    }
+    ptmSysmExit();
+    return rc;
+}
+
+/* Compare the console clock with network local time and fix it when it is off. */
+static void reconcile(int64_t *next_set_ok)
+{
+    int64_t mono = mono_ms(), con = console_ms();
+    LightLock_Lock(&G.lock);
+    if (G.have && !plan_anchor_ok(&G.anchor, mono, con)) {
+        G.have = false; /* distrusted: read the network again before touching the clock */
+        atomic_store(&G.want_sync, 1);
+    }
+    Plan p = {0};
+    if (G.have && G.country) {
+        p = plan_console(&G.anchor, tz_zone(G.country, G.zone_idx), mono, con, G.confirmed && G.apply);
+        G.diff_ms = p.diff_ms;
+    }
+    LightLock_Unlock(&G.lock);
+    if (!p.set || mono < *next_set_ok) return;
+
+    Result rc = set_console_time(p.target_ms + (mono_ms() - mono));
+    bool took = false;
+    for (int i = 0; R_SUCCEEDED(rc) && i < 40 && !took; i++) { /* read it back: the shared page may lag a moment */
+        svcSleepThread(100 * 1000000LL);
+        int64_t m2 = mono_ms(), c2 = console_ms(), want = p.target_ms + (m2 - mono);
+        took = c2 - want < PLAN_SET_MIN_DIFF_MS && want - c2 < PLAN_SET_MIN_DIFF_MS;
+    }
+    LightLock_Lock(&G.lock);
+    G.set_done = took;
+    G.set_rc = took ? 0 : R_FAILED(rc) ? (uint32_t)rc : 0xFFFFFFFFu;
+    if (took) { /* the console clock jumped: rebase the anchor on the new reading */
+        int64_t m3 = mono_ms();
+        G.anchor = (PlanAnchor){plan_utc(&G.anchor, m3), m3, console_ms()};
+        G.diff_ms = 0;
+    } else {
+        *next_set_ok = mono + SET_RETRY_MS;
+    }
+    LightLock_Unlock(&G.lock);
+}
+
+/* ---- thread ---------------------------------------------------------------------------- */
+
+static void set_state(ClkState s)
+{
+    LightLock_Lock(&G.lock);
+    G.state = s;
+    LightLock_Unlock(&G.lock);
+}
+
+static void worker(void *arg)
+{
+    (void)arg;
+    int64_t next_sync = 0, next_check = 0, next_set_ok = 0, backoff = RETRY_MIN_MS;
+    while (!atomic_load(&G.quit)) {
+        int64_t now = mono_ms();
+        if (atomic_exchange(&G.want_sync, 0)) {
+            next_sync = 0;
+            backoff = RETRY_MIN_MS;
+        }
+        if (now >= next_sync) {
+            if (osGetWifiStrength() == 0) {
+                set_state(CLK_NO_WIFI);
+                next_sync = now + NO_WIFI_MS;
+            } else {
+                set_state(CLK_SYNCING);
+                NtpSample s;
+                if (read_network_time(&s)) {
+                    int64_t m = mono_ms(), c = console_ms();
+                    LightLock_Lock(&G.lock);
+                    G.anchor = (PlanAnchor){s.utc_ms + (m - s.at_ms), m, c};
+                    G.delay_ms = s.delay_ms;
+                    G.have = true;
+                    G.state = CLK_SYNCED;
+                    LightLock_Unlock(&G.lock);
+                    next_sync = now + SYNC_OK_MS;
+                    backoff = RETRY_MIN_MS;
+                    next_check = 0;
+                } else {
+                    set_state(CLK_FAILED);
+                    next_sync = now + backoff;
+                    if (backoff < RETRY_MAX_MS) backoff *= 2;
+                }
+            }
+        }
+        if (now >= next_check) {
+            reconcile(&next_set_ok);
+            next_check = now + CHECK_MS;
+        }
+        svcSleepThread(200 * 1000000LL);
+    }
+}
+
+void clk_start(void)
+{
+    LightLock_Init(&G.lock);
+    G.country = country_detect();
+    cfg_load();
+    if (G.country && G.country->n == 1) G.confirmed = true; /* nothing to choose */
+    G.state = CLK_NO_WIFI;
+    s32 prio = 0x30;
+    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+    G.thread = threadCreate(worker, NULL, THREAD_STACK, prio < 0x3F ? prio + 1 : prio, -2, false); /* a little below the UI thread */
+    if (!G.thread) G.state = CLK_FAILED;
+}
+
+void clk_stop(void)
+{
+    if (!G.thread) return;
+    atomic_store(&G.quit, 1);
+    if (R_SUCCEEDED(threadJoin(G.thread, 5ULL * 1000 * 1000 * 1000))) threadFree(G.thread);
+    G.thread = NULL; /* a join that timed out leaves the thread to die with the process */
+}
+
+void clk_info(ClkInfo *o)
+{
+    memset(o, 0, sizeof *o);
+    int64_t mono = mono_ms(), con = console_ms();
+    LightLock_Lock(&G.lock);
+    o->state = G.state;
+    o->apply = G.apply;
+    o->zone_confirmed = G.confirmed;
+    o->delay_ms = G.delay_ms;
+    o->console_diff_ms = G.diff_ms;
+    o->set_done = G.set_done;
+    o->set_rc = G.set_rc;
+    o->ntp_err = G.ntp_err;
+    const TzZone *z = NULL;
+    if (G.country) {
+        o->iso[0] = G.country->iso[0];
+        o->iso[1] = G.country->iso[1];
+        o->zone_idx = G.zone_idx;
+        o->zone_n = G.country->n;
+        z = tz_zone(G.country, G.zone_idx);
+        o->zone_name = z->name;
+    }
+    if (G.have && plan_anchor_ok(&G.anchor, mono, con)) {
+        int64_t utc = plan_utc(&G.anchor, mono);
+        o->have_time = true;
+        o->utc_ms = utc;
+        o->age_s = (mono - G.anchor.tick_ms) / 1000;
+        if (z) {
+            o->offset_min = tz_offset_min(z, utc / 1000, &o->dst);
+            o->local_ms = utc + o->offset_min * 60000LL;
+        }
+    }
+    LightLock_Unlock(&G.lock);
+}
+
+void clk_sync_now(void) { atomic_store(&G.want_sync, 1); }
+
+void clk_next_zone(void)
+{
+    LightLock_Lock(&G.lock);
+    if (G.country && G.country->n > 1) {
+        G.zone_idx = G.confirmed ? (G.zone_idx + 1) % G.country->n : G.zone_idx;
+        G.confirmed = true;
+        G.set_done = false;
+    }
+    LightLock_Unlock(&G.lock);
+    cfg_save();
+}
+
+void clk_toggle_apply(void)
+{
+    LightLock_Lock(&G.lock);
+    G.apply = !G.apply;
+    LightLock_Unlock(&G.lock);
+    cfg_save();
+}

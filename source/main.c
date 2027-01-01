@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "core/icon.h"
 #include "core/layout.h"
@@ -15,11 +16,16 @@
 #include "core/store.h"
 #include "fsio.h"
 #include "i18n.h"
+#include "netclock.h"
 #include "region.h"
 #include "ui.h"
 
 #define ROWS_MAX (2 * LAYOUT_SLOTS + LAYOUT_FOLDERS)
 #define ROOT "sdmc:/3ds/HomeTidy"
+#define MENU_ITEMS 3
+#define MENU_Y 10
+#define MENU_STEP 66
+#define MENU_H 60
 #define SORT_PAGE 10
 #define MARK_PAGE 6
 #ifndef HT_VERSION
@@ -28,7 +34,7 @@
 #define VERSION HT_VERSION
 
 typedef enum {
-    ST_LOADING, ST_MENU, ST_SORT, ST_SORT_CONFIRM, ST_RESTORE_CONFIRM, ST_WORK, ST_DONE, ST_ERROR, ST_MARK, ST_REBOOT
+    ST_LOADING, ST_MENU, ST_SORT, ST_SORT_CONFIRM, ST_RESTORE_CONFIRM, ST_WORK, ST_DONE, ST_ERROR, ST_MARK, ST_REBOOT, ST_CLOCK
 } State;
 
 typedef struct {
@@ -454,6 +460,60 @@ static void start_reboot(App *a)
     a->state = ST_REBOOT;
 }
 
+/* ---- network clock ------------------------------------------------------------------- */
+
+/* Calendar text of a Unix-based timestamp (the offset is already applied, so read it as UTC). */
+static void fmt_time(int64_t ms, const char *fmt, char *s, size_t n)
+{
+    time_t sec = (time_t)(ms / 1000);
+    struct tm tm;
+    gmtime_r(&sec, &tm);
+    strftime(s, n, fmt, &tm);
+}
+
+static void fmt_utc(const ClkInfo *c, char *s, size_t n)
+{
+    int off = c->offset_min, m = off < 0 ? -off : off;
+    snprintf(s, n, "UTC%c%02d:%02d%s", off < 0 ? '-' : '+', m / 60, m % 60, c->dst ? " DST" : "");
+}
+
+static void fmt_span(int64_t ms, char *s, size_t n)
+{
+    int64_t v = (ms < 0 ? -ms : ms) / 1000;
+    const char sign = ms < 0 ? '-' : '+';
+    if (v < 60) snprintf(s, n, "%c%ds", sign, (int)v);
+    else if (v < 3600) snprintf(s, n, "%c%dm %ds", sign, (int)(v / 60), (int)(v % 60));
+    else snprintf(s, n, "%c%dh %02dm", sign, (int)(v / 3600), (int)(v % 3600 / 60));
+}
+
+/* One line on how the network clock stands. */
+static const char *clock_status(const ClkInfo *c, char *s, size_t n)
+{
+    if (!c->have_time) {
+        if (c->state == CLK_SYNCING) return tr(S_CLK_SYNCING);
+        return c->state == CLK_FAILED ? tr(S_CLK_FAILED) : tr(S_CLK_WAIT_WIFI);
+    }
+    if (!c->zone_name) return tr(S_CLK_NO_COUNTRY);
+    if (!c->zone_confirmed) return tr(S_CLK_PICK_ZONE);
+    if (c->age_s < 60) return tr(S_CLK_SYNCED_NOW);
+    snprintf(s, n, tr(S_CLK_SYNCED_AGO), (int)(c->age_s / 60));
+    return s;
+}
+
+static void update_clock(App *a, u32 down, const touchPosition *t)
+{
+    if (down & KEY_TOUCH) {
+        if (hit(t, 20, 20, 280, 48)) down |= KEY_A;
+        else if (hit(t, 20, 76, 280, 48)) down |= KEY_X;
+        else if (hit(t, 20, 132, 280, 48)) down |= KEY_Y;
+        else if (hit(t, 20, 188, 280, 40)) down |= KEY_B;
+    }
+    if (down & KEY_B) a->state = ST_MENU;
+    if (down & KEY_A) clk_sync_now();
+    if (down & KEY_X) clk_next_zone();
+    if (down & KEY_Y) clk_toggle_apply();
+}
+
 static void update(App *a, u32 down, const touchPosition *t)
 {
     bool tap = down & KEY_TOUCH;
@@ -463,14 +523,18 @@ static void update(App *a, u32 down, const touchPosition *t)
         break;
     case ST_MENU:
         if (down & KEY_START) a->quit = true;
-        if (down & KEY_DUP) a->menu_focus = 0;
-        if (down & KEY_DDOWN) a->menu_focus = 1;
-        if (tap && hit(t, 20, 40, 280, 72)) { a->menu_focus = 0; down |= KEY_A; }
-        else if (tap && hit(t, 20, 128, 280, 72)) { a->menu_focus = 1; down |= KEY_A; }
+        if ((down & KEY_DUP) && a->menu_focus > 0) a->menu_focus--;
+        if ((down & KEY_DDOWN) && a->menu_focus < MENU_ITEMS - 1) a->menu_focus++;
+        for (int i = 0; tap && i < MENU_ITEMS; i++)
+            if (hit(t, 20, MENU_Y + i * MENU_STEP, 280, MENU_H)) { a->menu_focus = i; down |= KEY_A; }
         if (down & KEY_A) {
             if (a->menu_focus == 0) { a->scroll = 0; a->state = ST_SORT; }
-            else { select_game(a, a->sel); a->state = ST_MARK; }
+            else if (a->menu_focus == 1) { select_game(a, a->sel); a->state = ST_MARK; }
+            else a->state = ST_CLOCK;
         }
+        break;
+    case ST_CLOCK:
+        update_clock(a, down, t);
         break;
     case ST_SORT:
         if (down & KEY_DUP) a->scroll--;
@@ -562,18 +626,35 @@ static void draw_menu(App *a)
     snprintf(s, sizeof s, "Luma3DS  |  HOME %s", a->region->name);
     ui_text_center(TOP_W / 2, 196, 0.45f, COL_FG_MUTED, s);
 
-    ui_bottom();
-    const char *label[2] = {tr(S_MENU_SORT), tr(S_MENU_MARK)};
-    const char *sub[2] = {tr(S_MENU_SORT_SUB), tr(S_MENU_MARK_SUB)};
-    for (int i = 0; i < 2; i++) {
-        float y = 40 + i * 88;
-        bool f = a->menu_focus == i;
-        if (f) ui_rrect(17, y - 3, 286, 78, 11, COL_ACCENT);
-        ui_card(20, y, 280, 72);
-        ui_text(36, y + 12, 0.65f, COL_FG, label[i], 250);
-        ui_text(36, y + 40, 0.45f, COL_FG_MUTED, sub[i], 250);
+    char t[48];
+    ClkInfo ci;
+    clk_info(&ci);
+    if (ci.have_time) {
+        fmt_time(ci.zone_name ? ci.local_ms : ci.utc_ms, "%H:%M", t, sizeof t);
+        if (ci.zone_name) {
+            char u[32];
+            fmt_utc(&ci, u, sizeof u);
+            snprintf(s, sizeof s, "%s  %s", t, u);
+        } else {
+            snprintf(s, sizeof s, "%s  UTC", t);
+        }
+    } else {
+        snprintf(s, sizeof s, "%s: %s", tr(S_CLK_TITLE), tr(S_CLK_NOT_SYNCED));
     }
-    ui_text_center(BOT_W / 2, 214, 0.42f, COL_FG_MUTED, tr(S_HINT_MENU));
+    ui_text_center(TOP_W / 2, 216, 0.45f, COL_FG_MUTED, s);
+
+    ui_bottom();
+    const char *label[MENU_ITEMS] = {tr(S_MENU_SORT), tr(S_MENU_MARK), tr(S_MENU_CLOCK)};
+    const char *sub[MENU_ITEMS] = {tr(S_MENU_SORT_SUB), tr(S_MENU_MARK_SUB), clock_status(&ci, t, sizeof t)};
+    for (int i = 0; i < MENU_ITEMS; i++) {
+        float y = MENU_Y + i * MENU_STEP;
+        bool f = a->menu_focus == i;
+        if (f) ui_rrect(17, y - 3, 286, MENU_H + 6, 11, COL_ACCENT);
+        ui_card(20, y, 280, MENU_H);
+        ui_text(36, y + 9, 0.65f, COL_FG, label[i], 250);
+        ui_text(36, y + 36, 0.45f, COL_FG_MUTED, sub[i], 250);
+    }
+    ui_text_center(BOT_W / 2, 220, 0.42f, COL_FG_MUTED, tr(S_HINT_MENU));
 }
 
 static void draw_sort(App *a)
@@ -710,6 +791,57 @@ static void draw_error(App *a)
     ui_button(20, 150, 280, 52, b, true, true);
 }
 
+static void draw_clock(void)
+{
+    char s[96], u[48], z[96];
+    ClkInfo c;
+    clk_info(&c);
+    ui_top();
+    ui_header(tr(S_CLK_TITLE), c.iso[0] ? c.iso : NULL);
+    if (c.have_time) {
+        fmt_time(c.zone_name ? c.local_ms : c.utc_ms, "%H:%M:%S", s, sizeof s);
+        ui_text_center(TOP_W / 2, 52, 1.5f, COL_FG, s);
+        fmt_time(c.zone_name ? c.local_ms : c.utc_ms, "%Y-%m-%d", s, sizeof s);
+        ui_text_center(TOP_W / 2, 112, 0.65f, COL_FG_MUTED, s);
+        if (c.zone_name) {
+            fmt_utc(&c, u, sizeof u);
+            snprintf(s, sizeof s, "%s  %s", u, c.zone_name);
+        } else {
+            snprintf(s, sizeof s, "UTC");
+        }
+        ui_text_center(TOP_W / 2, 140, 0.5f, c.zone_confirmed ? COL_FG_MUTED : COL_WARN, s);
+    } else {
+        ui_text_center(TOP_W / 2, 52, 1.5f, COL_FG_MUTED, "--:--:--");
+    }
+    ui_text_center(TOP_W / 2, 166, 0.5f, c.have_time && c.zone_confirmed ? COL_ACCENT : COL_WARN, clock_status(&c, z, sizeof z));
+    if (c.have_time && c.zone_confirmed && c.zone_name) {
+        if (c.set_rc) {
+            snprintf(s, sizeof s, tr(S_CLK_SET_FAIL), (unsigned long)c.set_rc);
+            ui_text_center(TOP_W / 2, 194, 0.45f, COL_DANGER, s);
+        } else if (c.console_diff_ms > -2000 && c.console_diff_ms < 2000) {
+            ui_text_center(TOP_W / 2, 194, 0.45f, COL_FG_MUTED, tr(S_CLK_DIFF_OK));
+        } else {
+            fmt_span(c.console_diff_ms, u, sizeof u);
+            snprintf(s, sizeof s, tr(S_CLK_DIFF), u);
+            ui_text_center(TOP_W / 2, 194, 0.45f, COL_WARN, s);
+            if (!c.apply) ui_text_center(TOP_W / 2, 214, 0.4f, COL_FG_MUTED, tr(S_CLK_DIFF_LEFT));
+        }
+    }
+
+    ui_bottom();
+    char b[96];
+    snprintf(b, sizeof b, "A  %s", tr(S_CLK_SYNC_NOW));
+    ui_button(20, 20, 280, 48, b, true, true);
+    if (c.zone_n > 1 && !c.zone_confirmed) snprintf(b, sizeof b, "X  %s", tr(S_CLK_ZONE_USE));
+    else if (c.zone_n > 1) snprintf(b, sizeof b, "X  %s (%u/%u)", c.zone_name, c.zone_idx + 1, c.zone_n);
+    else snprintf(b, sizeof b, "%s: %s", tr(S_CLK_ZONE), c.zone_name ? c.zone_name : tr(S_CLK_UNKNOWN_ZONE));
+    ui_button(20, 76, 280, 48, b, false, false);
+    snprintf(b, sizeof b, "Y  %s: %s", tr(S_CLK_AUTOSET), c.apply ? tr(S_CLK_ON) : tr(S_CLK_OFF));
+    ui_button(20, 132, 280, 48, b, false, false);
+    snprintf(b, sizeof b, "B  %s", tr(S_BTN_BACK));
+    ui_button(20, 188, 280, 40, b, false, false);
+}
+
 static void draw(App *a)
 {
     ui_begin();
@@ -726,6 +858,7 @@ static void draw(App *a)
     case ST_SORT_CONFIRM:
     case ST_RESTORE_CONFIRM: draw_confirm(a); break;
     case ST_MARK: draw_mark(a); break;
+    case ST_CLOCK: draw_clock(); break;
     case ST_DONE: draw_done(a); break;
     case ST_ERROR: draw_error(a); break;
     case ST_REBOOT:
@@ -745,6 +878,7 @@ int main(void)
     if (!a) return 1;
     a->state = ST_LOADING;
     a->region = region_detect();
+    clk_start();
 
     while (aptMainLoop() && !a->quit) {
         hidScanInput();
@@ -755,6 +889,7 @@ int main(void)
         draw(a);
     }
 
+    clk_stop();
     fsio_close(&a->fs);
     ui_icon_free(a->ic_now);
     ui_icon_free(a->ic_after);

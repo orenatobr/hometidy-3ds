@@ -2,12 +2,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "icon.h"
 #include "layout.h"
 #include "smdh.h"
 #include "sortkey.h"
 #include "store.h"
+#include "ntp.h"
+#include "plan.h"
+#include "tz.h"
+#include "tz_golden.h"
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
@@ -394,6 +399,242 @@ static void test_store_icons(void)
     CHECK(store_set_icons(&st, 1, fresh, old, &err) == STORE_VERIFY_FAILED);
 }
 
+/* ---- time zones -------------------------------------------------------------------------- */
+
+static int64_t utc(int y, int mo, int d, int h, int mi, int s)
+{
+    struct tm t = {.tm_year = y - 1900, .tm_mon = mo - 1, .tm_mday = d, .tm_hour = h, .tm_min = mi, .tm_sec = s};
+    return (int64_t)timegm(&t);
+}
+
+static int off_of(unsigned country, unsigned cand, int64_t t, bool *dst)
+{
+    const TzCountry *c = tz_country(country);
+    return c ? tz_offset_min(tz_zone(c, cand), t, dst) : -9999;
+}
+
+static void test_tz_transitions(void)
+{
+    bool dst;
+    /* EU: last Sunday of March / October at 01:00 UTC (Germany, id 78) */
+    CHECK(off_of(78, 0, utc(2026, 3, 29, 0, 59, 59), &dst) == 60 && !dst);
+    CHECK(off_of(78, 0, utc(2026, 3, 29, 1, 0, 0), &dst) == 120 && dst);
+    CHECK(off_of(78, 0, utc(2026, 10, 25, 0, 59, 59), &dst) == 120 && dst);
+    CHECK(off_of(78, 0, utc(2026, 10, 25, 1, 0, 0), &dst) == 60 && !dst);
+    /* US Eastern: 2nd Sunday of March at 02:00 EST, 1st Sunday of November at 02:00 EDT */
+    CHECK(off_of(49, 0, utc(2026, 3, 8, 6, 59, 59), &dst) == -300 && !dst);
+    CHECK(off_of(49, 0, utc(2026, 3, 8, 7, 0, 0), &dst) == -240 && dst);
+    CHECK(off_of(49, 0, utc(2026, 11, 1, 5, 59, 59), &dst) == -240 && dst);
+    CHECK(off_of(49, 0, utc(2026, 11, 1, 6, 0, 0), &dst) == -300 && !dst);
+    /* Southern hemisphere: Sydney is on daylight time across New Year */
+    CHECK(off_of(65, 0, utc(2026, 1, 15, 0, 0, 0), &dst) == 660 && dst);
+    CHECK(off_of(65, 0, utc(2026, 7, 15, 0, 0, 0), &dst) == 600 && !dst);
+    CHECK(off_of(65, 0, utc(2026, 12, 31, 23, 59, 59), &dst) == 660 && dst);
+    CHECK(off_of(65, 0, utc(2027, 1, 1, 0, 0, 0), &dst) == 660 && dst);
+    /* No daylight saving: Japan, Brazil (abolished 2019), Mexico (2022), Paraguay (permanent since 2024) */
+    CHECK(off_of(1, 0, utc(2026, 1, 15, 0, 0, 0), &dst) == 540 && !dst);
+    CHECK(off_of(1, 0, utc(2026, 7, 15, 0, 0, 0), &dst) == 540 && !dst);
+    CHECK(off_of(16, 0, utc(2026, 1, 15, 0, 0, 0), &dst) == -180 && !dst);
+    CHECK(off_of(36, 0, utc(2026, 7, 15, 0, 0, 0), &dst) == -360 && !dst);
+    CHECK(off_of(41, 0, utc(2026, 1, 15, 0, 0, 0), &dst) == -180 && !dst);
+    /* Half-hour zones: India; Adelaide and Newfoundland also move by an hour */
+    CHECK(off_of(169, 0, utc(2026, 7, 15, 0, 0, 0), &dst) == 330);
+    CHECK(off_of(65, 1, utc(2026, 1, 15, 0, 0, 0), &dst) == 630 && dst);
+    CHECK(off_of(65, 1, utc(2026, 7, 15, 0, 0, 0), &dst) == 570 && !dst);
+    CHECK(off_of(18, 2, utc(2026, 1, 15, 0, 0, 0), &dst) == -210 && !dst);
+    CHECK(off_of(18, 2, utc(2026, 7, 15, 0, 0, 0), &dst) == -150 && dst);
+    /* Egypt brought daylight saving back in 2023 */
+    CHECK(off_of(170, 0, utc(2026, 7, 15, 0, 0, 0), &dst) == 180 && dst);
+    CHECK(off_of(170, 0, utc(2026, 1, 15, 0, 0, 0), &dst) == 120 && !dst);
+    /* Unknown country codes, and a candidate past the end, fall back safely */
+    CHECK(tz_country(0) == NULL && tz_country(2) == NULL && tz_country(255) == NULL);
+    CHECK(tz_zone(tz_country(1), 5) == tz_zone(tz_country(1), 0));
+}
+
+/* Every country and candidate against the IANA offsets for 2026-2036: all the transitions,
+ * to the second, and a sample per day in between so an extra or missing one shows up. */
+static void test_tz_golden(void)
+{
+    size_t n = sizeof GOLD / sizeof *GOLD, checked = 0;
+    for (size_t i = 0; i < n;) {
+        size_t j = i;
+        while (j < n && GOLD[j].country == GOLD[i].country && GOLD[j].cand == GOLD[i].cand) j++;
+        const TzCountry *c = tz_country(GOLD[i].country);
+        if (!c || GOLD[i].cand >= c->n) { printf("no zone for country %u cand %u\n", GOLD[i].country, GOLD[i].cand); failures++; i = j; continue; }
+        const TzZone *z = tz_zone(c, GOLD[i].cand);
+        for (size_t k = i; k < j; k++) {
+            CHECK(tz_offset_min(z, GOLD[k].utc_s, NULL) == GOLD[k].off_min);
+            if (k > i) CHECK(tz_offset_min(z, GOLD[k].utc_s - 1, NULL) == GOLD[k - 1].off_min);
+            checked++;
+        }
+        size_t k = i;
+        for (long long t = GOLD_START; t < GOLD_END; t += 86400 + 7 * 60) { /* drifting time of day */
+            while (k + 1 < j && GOLD[k + 1].utc_s <= t) k++;
+            if (tz_offset_min(z, t, NULL) != GOLD[k].off_min) {
+                printf("%s (%s) at %lld: got %d want %d\n", c->iso, z->name, t, tz_offset_min(z, t, NULL), GOLD[k].off_min);
+                failures++;
+                break;
+            }
+        }
+        i = j;
+    }
+    CHECK(checked > 200);
+    /* every country in the table is covered by the golden data, with the same number of candidates */
+    for (size_t a = 0; a < tz_country_count(); a++) {
+        const TzCountry *c = tz_country_at(a);
+        unsigned seen = 0;
+        for (size_t i = 0; i < n; i++)
+            if (GOLD[i].country == c->id && GOLD[i].cand + 1 > seen) seen = GOLD[i].cand + 1;
+        if (seen != c->n) { printf("country %s: %u candidates, golden has %u\n", c->iso, c->n, seen); failures++; }
+    }
+}
+
+/* ---- NTP --------------------------------------------------------------------------------- */
+
+static void put_ts(uint8_t *p, int64_t unix_ms)
+{
+    int64_t sec = unix_ms / 1000 + 2208988800LL;
+    uint32_t frac = (uint32_t)(((uint64_t)(unix_ms % 1000) << 32) / 1000);
+    for (int i = 0; i < 4; i++) { p[i] = (uint8_t)(sec >> (24 - 8 * i)); p[4 + i] = (uint8_t)(frac >> (24 - 8 * i)); }
+}
+
+static void make_reply(uint8_t *p, uint64_t nonce, int64_t t2_ms, int64_t t3_ms)
+{
+    memset(p, 0, NTP_PKT_LEN);
+    p[0] = 0x24; /* LI 0, VN 4, mode 4 */
+    p[1] = 2;
+    for (int i = 0; i < 8; i++) p[24 + i] = (uint8_t)(nonce >> (56 - 8 * i));
+    put_ts(p + 32, t2_ms);
+    put_ts(p + 40, t3_ms);
+}
+
+static void test_ntp(void)
+{
+    const uint64_t nonce = 0x1122334455667788ULL;
+    const int64_t T = 1781524800000LL; /* 2026-06-15T12:00:00Z */
+    uint8_t req[NTP_PKT_LEN], rep[NTP_PKT_LEN];
+    NtpSample s;
+
+    ntp_request(req, nonce);
+    CHECK(req[0] == 0x23 && req[1] == 0 && req[40] == 0x11 && req[47] == 0x88);
+    for (int i = 2; i < 40; i++) CHECK(req[i] == 0);
+
+    /* 40 ms round trip, 1 ms inside the server: 39 ms of network, the reply left the server 19 ms ago */
+    make_reply(rep, nonce, T, T + 1);
+    CHECK(ntp_reply(rep, sizeof rep, nonce, 40, &s) == NTP_OK);
+    CHECK(s.delay_ms == 39 && s.stratum == 2 && s.utc_ms >= T + 1 + 19 && s.utc_ms <= T + 1 + 20);
+
+    /* each way a reply is refused */
+    CHECK(ntp_reply(rep, 47, nonce, 40, &s) == NTP_SHORT);
+    CHECK(ntp_reply(rep, sizeof rep, nonce + 1, 40, &s) == NTP_ORIGIN);
+    CHECK(ntp_reply(rep, sizeof rep, 0, 40, &s) == NTP_ORIGIN);
+    uint8_t bad[NTP_PKT_LEN];
+    memcpy(bad, rep, sizeof bad); bad[0] = 0x23;
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_MODE); /* our own request echoed back */
+    memcpy(bad, rep, sizeof bad); bad[0] = 0x2C;                  /* VN 5 */
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_MODE);
+    memcpy(bad, rep, sizeof bad); bad[0] = 0xE4;                  /* LI 3: clock not synchronized */
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_UNSYNC);
+    memcpy(bad, rep, sizeof bad); bad[1] = 0;                     /* Kiss-o'-Death */
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_KOD);
+    memcpy(bad, rep, sizeof bad); bad[1] = 16;
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_UNSYNC);
+    memcpy(bad, rep, sizeof bad); memset(bad + 40, 0, 8);
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_TIME);
+    make_reply(bad, nonce, T + 5, T); /* transmitted before it received */
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_TIME);
+    make_reply(bad, nonce, 1000, 1001); /* 1970 */
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_TIME);
+    make_reply(bad, nonce, 4200000000000LL, 4200000000001LL); /* 2103 */
+    CHECK(ntp_reply(bad, sizeof bad, nonce, 40, &s) == NTP_TIME);
+    CHECK(ntp_reply(rep, sizeof rep, nonce, NTP_MAX_DELAY_MS + 2, &s) == NTP_DELAY);
+    CHECK(ntp_reply(rep, sizeof rep, nonce, -5, &s) == NTP_DELAY);
+    CHECK(ntp_reply(rep, sizeof rep, nonce, 0, &s) == NTP_OK && s.delay_ms == 0); /* granularity: 1 ms inside, 0 measured */
+
+    /* the 32-bit seconds wrap in 2036: a date in 2040 must not come out as 1904 */
+    make_reply(rep, nonce, 2208988800000LL, 2208988800000LL + 1);
+    CHECK(ntp_reply(rep, sizeof rep, nonce, 10, &s) == NTP_OK && s.utc_ms > 2208988800000LL);
+
+    CHECK(ntp_plausible(T) && !ntp_plausible(0) && !ntp_plausible(1735689599999LL) && ntp_plausible(1735689600000LL));
+    CHECK(!ntp_plausible(4102444800000LL));
+}
+
+static void test_ntp_agree(void)
+{
+    /* samples taken at different local times: what must agree is "UTC minus local clock" */
+    NtpSample a = {.utc_ms = 2000000100000LL, .at_ms = 100, .delay_ms = 50};
+    NtpSample b = {.utc_ms = 2000000100500LL, .at_ms = 200, .delay_ms = 20}; /* same clock, 400 ms apart */
+    NtpSample liar = {.utc_ms = 2000000099900LL + 300 + 3600000, .at_ms = 300, .delay_ms = 1};
+    NtpSample v[3];
+
+    v[0] = a;
+    CHECK(ntp_agree(v, 1) == NULL); /* one server confirms nothing */
+    v[1] = liar;
+    CHECK(ntp_agree(v, 2) == NULL); /* two that disagree */
+    v[1] = b;
+    CHECK(ntp_agree(v, 2) == &v[1]); /* two that agree: the one with the smaller delay */
+    v[1] = liar; v[2] = b;
+    CHECK(ntp_agree(v, 3) == &v[2]); /* a liar with a great delay does not win */
+    NtpSample w[4] = {a, b, liar, liar};
+    w[3].utc_ms += 7200000;
+    CHECK(ntp_agree(w, 4) == NULL); /* 2 of 4 is not a majority */
+}
+
+static void test_plan(void)
+{
+    const TzZone *ny = tz_zone(tz_country(49), 0);
+    const int64_t MIN = 60000, u0 = utc(2026, 3, 8, 6, 0, 0) * 1000; /* 01:00 EST, an hour before the switch */
+    PlanAnchor a = {.utc_ms = u0, .tick_ms = 1000000, .console_ms = u0 - 300 * MIN}; /* console shows local time, right */
+    Plan p;
+
+    p = plan_console(&a, ny, a.tick_ms + 10 * MIN, a.console_ms + 10 * MIN, true);
+    CHECK(!p.set && p.diff_ms == 0);
+
+    /* daylight saving starts at 07:00 UTC: the console, still on EST, is an hour behind and gets set forward */
+    p = plan_console(&a, ny, a.tick_ms + 70 * MIN, a.console_ms + 70 * MIN, true);
+    CHECK(p.set && p.diff_ms == -60 * MIN && p.target_ms == u0 + 70 * MIN - 240 * MIN);
+
+    /* auto-set off or zone not chosen: the gap is reported and nothing is written */
+    p = plan_console(&a, ny, a.tick_ms + 70 * MIN, a.console_ms + 70 * MIN, false);
+    CHECK(!p.set && p.diff_ms == -60 * MIN);
+
+    /* a gap under two seconds is left alone; 2 s is fixed */
+    p = plan_console(&a, ny, a.tick_ms + MIN, a.console_ms + MIN + 1999, true);
+    CHECK(!p.set);
+    p = plan_console(&a, ny, a.tick_ms + MIN, a.console_ms + MIN + 2000, true);
+    CHECK(p.set && p.diff_ms == 2000);
+
+    /* sleep mode: the tick stood still for an hour while the console clock ran on */
+    CHECK(plan_anchor_ok(&a, a.tick_ms + MIN, a.console_ms + MIN));
+    CHECK(!plan_anchor_ok(&a, a.tick_ms + 1000, a.console_ms + 60 * MIN));
+    p = plan_console(&a, ny, a.tick_ms + 1000, a.console_ms + 60 * MIN, true);
+    CHECK(!p.set);
+    /* somebody set the console clock by hand */
+    CHECK(!plan_anchor_ok(&a, a.tick_ms + MIN, a.console_ms + MIN + 3600000));
+    CHECK(plan_anchor_ok(&a, a.tick_ms + MIN, a.console_ms + MIN + 2999));
+    CHECK(!plan_anchor_ok(&a, a.tick_ms + MIN, a.console_ms + MIN + 3000));
+
+    /* too old, or a tick that went backwards */
+    CHECK(plan_anchor_ok(&a, a.tick_ms + 11 * 60 * MIN, a.console_ms + 11 * 60 * MIN));
+    CHECK(!plan_anchor_ok(&a, a.tick_ms + 12 * 60 * MIN, a.console_ms + 12 * 60 * MIN));
+    CHECK(!plan_anchor_ok(&a, a.tick_ms - 1, a.console_ms - 1));
+    p = plan_console(&a, ny, a.tick_ms + 13 * 60 * MIN, a.console_ms + 13 * 60 * MIN - 3600000, true);
+    CHECK(!p.set);
+
+    /* a reading from an implausible year never sets anything, however far off the console is */
+    PlanAnchor old = {.utc_ms = 1000000000000LL, .tick_ms = 0, .console_ms = 0};
+    p = plan_console(&old, ny, 1000, 1000, true);
+    CHECK(!p.set);
+
+    /* Tokyo has no daylight saving: no set from 2026-01 to 2026-07 on a steady clock */
+    const TzZone *jp = tz_zone(tz_country(1), 0);
+    PlanAnchor j = {.utc_ms = utc(2026, 1, 1, 0, 0, 0) * 1000, .tick_ms = 0, .console_ms = utc(2026, 1, 1, 9, 0, 0) * 1000};
+    for (int h = 0; h < 11; h++) {
+        p = plan_console(&j, jp, h * 60 * MIN, j.console_ms + h * 60 * MIN, true);
+        CHECK(!p.set && p.diff_ms == 0);
+    }
+}
+
 int main(void)
 {
     test_sortkey();
@@ -405,6 +646,11 @@ int main(void)
     test_icon();
     test_store_layout();
     test_store_icons();
+    test_tz_transitions();
+    test_tz_golden();
+    test_ntp();
+    test_ntp_agree();
+    test_plan();
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
     puts("all tests passed");
     return 0;

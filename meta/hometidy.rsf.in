@@ -149,8 +149,11 @@ AccessControlInfo:
    - fs:USER
    - gsp::Gpu
    - hid:USER
+   - ps:ps # random bytes for the NTP request
+   - ptm:sets # set the console clock
    - ptm:sysm
    - ptm:u
+   - soc:U # NTP over UDP
 
 
 SystemControlInfo:

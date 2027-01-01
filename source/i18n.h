@@ -85,7 +85,11 @@
     X(CLK_AUTOSET, "Set console clock") \
     X(CLK_ON, "On") \
     X(CLK_OFF, "Off") \
-    X(CLK_UNKNOWN_ZONE, "unknown")
+    X(CLK_UNKNOWN_ZONE, "unknown") \
+    X(CLKD_RUNNING, "Background service on: the clock is kept with the app closed") \
+    X(CLKD_LAUNCHED, "Background service started") \
+    X(CLKD_NOT_INSTALLED, "Background service not installed (see the README)") \
+    X(CLKD_FAILED, "Background service did not start (%08lX)")
 
 typedef enum {
 #define X(id, text) S_##id,

@@ -67,9 +67,24 @@ The 3DS clock has no time zone: it stores the local time. So HomeTidy works out 
 
 What it will not do: set the clock from one server alone (two different servers must agree within a second, and two names that lead to the same address count once), accept a reply that does not echo its request, or accept a year outside 2025-2099. Plain NTP is not authenticated, so someone who controls your network can still lie to it; the checks keep mistakes and blind forgeries out, not a man in the middle. If the console clock and HomeTidy's own timer disagree (sleep mode, or you changed the time by hand), it drops the reading and asks the network again before touching anything.
 
-"Background" means a thread of the app: it runs while HomeTidy is open. A CIA app is suspended when you press HOME and ends when you leave it, so the clock is not kept in the background for the whole system. That would be a Luma sysmodule, which is a different project.
+With only the CIA, "background" means a thread of the app: it runs while HomeTidy is open. A CIA app is suspended when you press HOME and ends when you leave it. To keep the clock with the app closed, install the clock service below.
 
 The exheader now asks for the `soc:U` (network), `ptm:sets` (clock) and `ps:ps` (random numbers) services, so install the new CIA over the old one.
+
+#### Keeping the clock with the app closed (background service)
+
+A thread of the app stops when you press HOME, put the console to sleep or leave. For the clock to keep being checked then, HomeTidy has a second program, the **clock service** (`0004013000F7D402.cxi`): a small system process, like the ones Luma3DS and Plug-n-play run. It does what the thread does (the same code), with no screen, and keeps running until you shut the console down.
+
+1. Luma3DS 12 or later, with **Enable loading external FIRMs and modules** and **Enable game patching** on (Luma's `START` menu at boot; both are `1` in `sd:/luma/config.ini`).
+2. Copy `0004013000F7D402.cxi` from the release to `sd:/luma/sysmodules/`.
+3. Open HomeTidy. On start it launches the service (the **Network clock** screen says "Background service on"). The service writes a heartbeat to `sdmc:/3ds/HomeTidy/clockd.status` every minute.
+
+Things to know:
+
+- **Nothing starts at boot.** The service lives from the moment HomeTidy launches it until the console is shut down or rebooted. After each boot, open HomeTidy once.
+- While the service runs it is the only one that sets the clock; the app keeps showing the status and saving your choices (time zone, auto-set), which the service rereads every 30 seconds.
+- Sleep mode pauses it, as it does every process; after waking it notices the clock moved and reads the network again before touching anything.
+- Uninstall: delete `sd:/luma/sysmodules/0004013000F7D402.cxi` and reboot. The service is only loaded when HomeTidy launches it, so a missing or broken file cannot stop the console from booting.
 
 ### Names
 
@@ -89,6 +104,13 @@ That produces `hometidy.3dsx` and `hometidy.elf`. For the CIA, put `makerom` and
 ./scripts/build-cia.sh        # writes out/hometidy-<region>.cia for every region (or name some: EUR USA)
 ```
 
+The clock service is a separate program with its own ELF and exheader (`meta/clockd.rsf`):
+
+```sh
+docker run --rm -v "$PWD":/work -w /work devkitpro/devkitarm make -f Makefile.clockd
+./scripts/build-clockd.sh     # writes out/0004013000F7D402.cxi
+```
+
 ### Releasing
 
 The CIA is built by hand, not in CI, because `makerom` and `bannertool` aren't packaged for the CI image. The version lives in one place, the `VERSION` file (`MAJOR.MINOR.MICRO`): it is shown in the app header and written into the CIA's title version, which is what FBI lists. Bump it before you build.
@@ -96,7 +118,8 @@ The CIA is built by hand, not in CI, because `makerom` and `bannertool` aren't p
 1. Build the ELF with the Docker command above.
 2. Get `makerom` ([3DSGuy/Project_CTR](https://github.com/3DSGuy/Project_CTR), tag `makerom-v0.18.4`) and `bannertool` ([carstene1ns/3ds-bannertool](https://github.com/carstene1ns/3ds-bannertool)) and put them on your `PATH`.
 3. Run `./scripts/build-cia.sh`, then `shasum -a 256 out/hometidy-*.cia > out/SHA256SUMS.txt`.
-4. Upload `out/hometidy-*.cia` and the sums to a GitHub release.
+4. Build the clock service as above and sum it too (`shasum -a 256 out/*.cia out/*.cxi > out/SHA256SUMS.txt`).
+5. Upload `out/hometidy-*.cia`, `out/0004013000F7D402.cxi` and the sums to a GitHub release.
 
 Tests for the portable core (sorting, layout, icons, safe writes with injected failures, NTP replies, time zones and daylight saving) run on the host with a normal C compiler:
 

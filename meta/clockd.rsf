@@ -1,0 +1,121 @@
+# HomeTidy clock service: a system process Luma3DS loads from sdmc:/luma/sysmodules/0004013000F7D402.cxi
+# (Plug-n-play, https://github.com/zaksabeast/3ds-Plug-n-play, uses the same layout). Not a CIA.
+BasicInfo:
+  Title                   : "HTClockd"
+  CompanyCode             : "00"
+  ProductCode             : "HTCKD"
+  ContentType             : Application
+  Logo                    : None
+
+TitleInfo:
+  UniqueId                : 0xF7D4
+  Category                : Base
+  Version                 : 2
+
+Option:
+  UseOnSD                 : false
+  FreeProductCode         : true
+  MediaFootPadding        : false
+  EnableCrypt             : false
+  EnableCompress          : false # Luma reads the code as is
+
+AccessControlInfo:
+  IdealProcessor                : 1 # the system core, where sysmodules run
+  AffinityMask                  : 2
+  Priority                      : 28 # makerom adds 0x20: thread priority 0x3C, near the lowest; it mostly sleeps
+  DisableDebug                  : true
+  EnableForceDebug              : false
+  CanWriteSharedPage            : false
+  CanUsePrivilegedPriority      : false
+  CanUseNonAlphabetAndNumber    : false
+  PermitMainFunctionArgument    : false
+  CanShareDeviceMemory          : true # the socket service shares memory with us
+  RunnableOnSleep               : false
+  SpecialMemoryArrange          : false
+  ResourceLimitCategory         : sysapplet
+
+  CoreVersion                   : 2
+  DescVersion                   : 2
+
+  MemoryType                    : System
+  HandleTableSize               : 0x200
+
+  SystemCallAccess:
+    ControlMemory: 0x01
+    QueryMemory: 0x02
+    ExitProcess: 0x03
+    GetProcessIdealProcessor: 0x06
+    CreateThread: 0x08
+    ExitThread: 0x09
+    SleepThread: 0x0A
+    GetThreadPriority: 0x0B
+    SetThreadPriority: 0x0C
+    GetThreadIdealProcessor: 0x0F
+    GetCurrentProcessorNumber: 0x11
+    CreateMutex: 0x13
+    ReleaseMutex: 0x14
+    CreateSemaphore: 0x15
+    ReleaseSemaphore: 0x16
+    CreateEvent: 0x17
+    SignalEvent: 0x18
+    ClearEvent: 0x19
+    CreateTimer: 0x1A
+    SetTimer: 0x1B
+    CancelTimer: 0x1C
+    ClearTimer: 0x1D
+    CreateMemoryBlock: 0x1E
+    MapMemoryBlock: 0x1F
+    UnmapMemoryBlock: 0x20
+    CreateAddressArbiter: 0x21
+    ArbitrateAddress: 0x22
+    CloseHandle: 0x23
+    WaitSynchronization1: 0x24
+    WaitSynchronizationN: 0x25
+    DuplicateHandle: 0x27
+    GetSystemTick: 0x28
+    GetHandleInfo: 0x29
+    GetSystemInfo: 0x2A
+    GetProcessInfo: 0x2B
+    GetThreadInfo: 0x2C
+    ConnectToPort: 0x2D
+    SendSyncRequest1: 0x2E
+    SendSyncRequest2: 0x2F
+    SendSyncRequest3: 0x30
+    SendSyncRequest4: 0x31
+    SendSyncRequest: 0x32
+    GetProcessId: 0x35
+    GetProcessIdOfThread: 0x36
+    GetThreadId: 0x37
+    GetResourceLimit: 0x38
+    GetResourceLimitLimitValues: 0x39
+    GetResourceLimitCurrentValues: 0x3A
+    GetThreadContext: 0x3B
+    Break: 0x3C
+    OutputDebugString: 0x3D
+
+  ServiceAccessControl:
+    - cfg:u
+    - fs:USER
+    - ps:ps
+    - ptm:sets
+    - ptm:sysm
+    - ptm:u
+    - soc:U
+
+  FileSystemAccess:
+    - CategorySystemApplication
+    - DirectSdmc
+    - DirectSdmcWrite
+
+SystemControlInfo:
+  SaveDataSize: 0KB
+  RemasterVersion: 0
+  StackSize: 0x10000
+  Dependency:
+    ac: 0x0004013000002402
+    cfg: 0x0004013000001702
+    ndm: 0x0004013000002b02
+    nwm: 0x0004013000002d02
+    ps: 0x0004013000003102
+    ptm: 0x0004013000002202
+    socket: 0x0004013000002e02

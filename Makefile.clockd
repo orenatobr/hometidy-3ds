@@ -1,0 +1,22 @@
+# HomeTidy clock service (system process, see source/clockd/main.c): make -f Makefile.clockd
+# Produces clockd.elf; scripts/build-clockd.sh turns it into the .cxi Luma loads.
+.SUFFIXES:
+
+ifeq ($(strip $(DEVKITARM)),)
+$(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
+endif
+
+include $(DEVKITARM)/3ds_rules
+
+SRC := source/clockd/main.c source/netclock.c source/core/ntp.c source/core/tz.c source/core/plan.c
+ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
+CFLAGS := -g -Wall -Wextra -Wstack-usage=8192 -Werror=stack-usage=8192 -O2 -mword-relocations -ffunction-sections \
+	$(ARCH) -std=gnu11 -D__3DS__ -DHT_CLOCKD -Isource -Isource/core -I$(CTRULIB)/include
+
+clockd.elf: $(SRC) $(wildcard source/*.h source/core/*.h)
+	$(CC) $(CFLAGS) $(SRC) -specs=3dsx.specs -g $(ARCH) -L$(CTRULIB)/lib -lctru -lm -o $@
+
+clean:
+	rm -f clockd.elf
+
+.PHONY: clean

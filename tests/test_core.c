@@ -675,6 +675,14 @@ static void test_plan(void)
     p = plan_console(&old, ny, 1000, 1000, true);
     CHECK(!p.set);
 
+    /* the background service: a heartbeat of the last 2.5 minutes means it runs; one from the future
+     * (console clock set back) or none at all does not */
+    CHECK(!plan_heartbeat_fresh(1000000, 1000000 + 10 * 60 * MIN));
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 60000));
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 + 149999) && !plan_heartbeat_fresh(1000000, 1000000 + 150000));
+    CHECK(plan_heartbeat_fresh(1000000, 1000000 - 2999) && !plan_heartbeat_fresh(1000000, 1000000 - 3000));
+    CHECK(!plan_heartbeat_fresh(0, 1000));
+
     /* Tokyo has no daylight saving: no set from 2026-01 to 2026-07 on a steady clock */
     const TzZone *jp = tz_zone(tz_country(1), 0);
     PlanAnchor j = {.utc_ms = utc(2026, 1, 1, 0, 0, 0) * 1000, .tick_ms = 0, .console_ms = utc(2026, 1, 1, 9, 0, 0) * 1000};

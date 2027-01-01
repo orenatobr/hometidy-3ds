@@ -118,7 +118,7 @@ The clock was 33 s fast, was set, and read back right; `main: stopping` is the c
 **What has been seen on a real console** (an EUR New or Old 3DS with Luma 13.5; other setups are untested):
 
 - The service starts when launched, finds the country, syncs NTP, sets the clock, reads it back and stops cleanly. 0.6.0 did not get that far: it asked for a linear heap the kernel refused and stopped itself at every launch (fixed in 0.6.1).
-- 0.6.1's boot launcher, with autoboot on, left the console on a black screen at power on while the service was already running fine. 0.6.2's launcher draws text and opens the homebrew menu; check `boot.log` after your first boot with it.
+- 0.6.1's boot launcher, with autoboot on, left the console on a black screen at power on while the service was already running fine. 0.6.2's launcher lit the screen but hung on "Service: ...": it reached Luma's `hb:ldr` with `srvGetServiceHandle`, which waits for a registration that never comes, because `hb:ldr` is a kernel port (hbmenu uses `svcConnectToPort`). The same boot also showed the service was not started: a reboot 90 s after shutdown left a heartbeat that looked fresh. Both are fixed in 0.6.3 (the heartbeat must now be newer than the current boot). The hand-over to the homebrew menu from the autobooted launcher is the part not seen working yet: check `boot.log` after your first boot with it.
 
 #### Starting it at every boot (optional)
 

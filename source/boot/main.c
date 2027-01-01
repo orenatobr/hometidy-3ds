@@ -2,9 +2,11 @@
  *
  * Installed as sdmc:/boot.3dsx with Luma's autoboot_mode = 3ds, it runs once per boot (HOME starts
  * it, autoboot_3ds_use_ns = 0). Leaving it returns to HOME. 0.6.1 left at once and one console
- * stayed on a black screen, so it now draws a line of text and waits until the console has been up
- * for SETTLE_S seconds before leaving; that wait is a guess at how long HOME needs, not a measured
- * figure. Holding L, or running it by hand from the homebrew menu (uptime past BOOT_PHASE_S), opens
+ * stayed on a black screen, so it now draws a line of text and stays for SHOW_S seconds before
+ * leaving. That is short on purpose: HOME launched us (boot.log showed it at 12 s of uptime), so it
+ * is up, and a 30 s wait in 0.6.4 only made the boot look stuck. Whether a short stay is enough
+ * is seen on the console, not known. Holding L, or running it by hand from the homebrew menu
+ * (uptime past BOOT_PHASE_S), opens
  * the homebrew menu it replaced, kept at sdmc:/3ds/HomeTidy/hbmenu.3dsx, instead. If it cannot hand
  * over it waits for START, visibly. What it did is in sdmc:/3ds/HomeTidy/boot.log, with uptimes.
  */
@@ -18,7 +20,7 @@
 #define HBMENU_PATH "/3ds/HomeTidy/hbmenu.3dsx"
 #define HBMENU_ARG0 "sdmc:/3ds/HomeTidy/hbmenu.3dsx"
 #define LOG_PATH "sdmc:/3ds/HomeTidy/boot.log"
-#define SETTLE_S 30      /* at power on, wait for this uptime before leaving for HOME */
+#define SHOW_S 4         /* at power on, show the text for this long before leaving for HOME */
 #define BOOT_PHASE_S 120 /* under this uptime the launch is taken as the autoboot one */
 
 /* Luma3DS's hb:ldr (what hbmenu uses): name the 3DSX the next launch of this title loads. It is a
@@ -86,8 +88,9 @@ int main(void)
     /* at power on go to HOME; by hand, or with L held, open the homebrew menu */
     bool to_menu = uptime_s() >= BOOT_PHASE_S;
     if (!to_menu) {
-        printf("\nOpening HOME. Hold L for the homebrew menu.\n");
-        while (aptMainLoop() && uptime_s() < SETTLE_S) {
+        printf("\nOpening HOME. Hold L now for the homebrew menu.\n");
+        unsigned t0 = uptime_s();
+        while (aptMainLoop() && uptime_s() < t0 + SHOW_S) {
             hidScanInput();
             if (hidKeysHeld() & KEY_L) {
                 to_menu = true;

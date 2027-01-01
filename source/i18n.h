@@ -11,6 +11,7 @@
     X(MENU_SORT_SUB, "Alphabetical, folders last") \
     X(MENU_MARK, "Green check on a game") \
     X(MENU_MARK_SUB, "Mark or unmark finished games") \
+    X(MENU_CLOCK, "Network clock") \
     X(HINT_MENU, "A  Select      START  Exit") \
     X(LOADING, "Reading HOME data...") \
     X(INFO_HOME, "%d titles in %d folders") \
@@ -63,7 +64,28 @@
     X(ERR_NOBACKUP, "No backup found on the SD card.") \
     X(ERR_BAD_BACKUP, "The backup files look wrong. Nothing was written.") \
     X(ERR_MEMORY, "Out of memory.") \
-    X(HINT_BACK, "A / B  Back")
+    X(HINT_BACK, "A / B  Back") \
+    X(CLK_TITLE, "Network clock") \
+    X(CLK_WAIT_WIFI, "Waiting for Wi-Fi") \
+    X(CLK_SYNCING, "Reading the time...") \
+    X(CLK_FAILED, "No time server answered") \
+    X(CLK_NO_COUNTRY, "Country not recognized, clock not set") \
+    X(CLK_PICK_ZONE, "Choose your time zone") \
+    X(CLK_SYNCED_NOW, "Synced just now") \
+    X(CLK_SYNCED_AGO, "Synced %d min ago") \
+    X(CLK_NOT_SYNCED, "Not synced") \
+    X(CLK_DIFF_OK, "Console clock matches") \
+    X(CLK_DIFF, "Console clock is off by %s") \
+    X(CLK_DIFF_LEFT, "Auto-set is off, so it is left alone") \
+    X(CLK_SET_UNVERIFIED, "Clock sent to the console, waiting to see it") \
+    X(CLK_SET_FAIL, "Could not set the console clock (%08lX)") \
+    X(CLK_SYNC_NOW, "Sync now") \
+    X(CLK_ZONE_USE, "Use this time zone") \
+    X(CLK_ZONE, "Time zone") \
+    X(CLK_AUTOSET, "Set console clock") \
+    X(CLK_ON, "On") \
+    X(CLK_OFF, "Off") \
+    X(CLK_UNKNOWN_ZONE, "unknown")
 
 typedef enum {
 #define X(id, text) S_##id,

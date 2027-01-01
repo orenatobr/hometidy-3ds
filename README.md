@@ -1,11 +1,12 @@
 # HomeTidy
 
-A 3DS app that does two chores on the HOME Menu, on the console itself:
+A 3DS app that does three chores, on the console itself:
 
 1. **Sort the HOME Menu.** Titles go in alphabetical order, folders go last, and the titles inside each folder are packed and sorted too.
 2. **Put a green check on a game.** Pick a game and a green badge is drawn on its HOME icon, handy for marking what you finished. Pick it again to bring the original icon back.
+3. **Network clock.** While the app is open, a background thread reads the time from NTP servers and sets the console clock from it, following the country set on the console and its daylight saving.
 
-It replaces the usual routine of dumping `Launcher.dat` and `SaveData.dat` over FTP, sorting them on a computer and writing them back.
+The first two replace the usual routine of dumping `Launcher.dat` and `SaveData.dat` over FTP, sorting them on a computer and writing them back.
 
 ## Requirements
 
@@ -53,6 +54,23 @@ The list shows titles that sit inside a HOME folder, on the assumption that game
 
 Unmarking puts the original icon back. It uses the copy HomeTidy saved to `sdmc:/3ds/HomeTidy/icons/<title id>.bin` when it marked the game, and otherwise reads the icon from the title itself, so checks drawn by other tools can be undone too. Reboot afterwards to see the change.
 
+### Network clock
+
+From the moment HomeTidy starts, a background thread asks NTP servers (`pool.ntp.org`, Cloudflare, NIST) for the time over Wi-Fi, and repeats every hour. It needs the console to be online; with no Wi-Fi it waits and tries again.
+
+The 3DS clock has no time zone: it stores the local time. So HomeTidy works out local time itself:
+
+- The **country** is the one set in System Settings (Profile). It maps to a time zone, with daylight saving handled automatically: European, US and Canadian, Australian, New Zealand, Chilean and Egyptian rules, and no change where a country has none (Japan, Brazil, Mexico and others).
+- A country can span several zones (US, Canada, Brazil, Mexico, Russia, Australia, Indonesia, Chile, Spain, Portugal). The **state or province** set on the console settles it where it can: California is Pacific, Queensland is Brisbane time, and for Spain, Portugal, Brazil, Mexico and Chile any state outside the island or border regions is the main zone. Where it cannot (Texas, Florida and other states split by a zone line, Russia, Indonesia, or a name the app does not know), the clock screen shows the time but leaves the console clock alone until you choose. Open **Network clock** and press **X**: the first press accepts the suggested zone, more presses go through the others. The choice is saved and wins over the state.
+- The console clock is set when it is off by 2 seconds or more, and again when daylight saving starts or ends, as long as the app is running. **Y** turns this off; the screen still shows the difference.
+- Choices are kept in `sdmc:/3ds/HomeTidy/clock.cfg`.
+
+What it will not do: set the clock from one server alone (two different servers must agree within a second, and two names that lead to the same address count once), accept a reply that does not echo its request, or accept a year outside 2025-2099. Plain NTP is not authenticated, so someone who controls your network can still lie to it; the checks keep mistakes and blind forgeries out, not a man in the middle. If the console clock and HomeTidy's own timer disagree (sleep mode, or you changed the time by hand), it drops the reading and asks the network again before touching anything.
+
+"Background" means a thread of the app: it runs while HomeTidy is open. A CIA app is suspended when you press HOME and ends when you leave it, so the clock is not kept in the background for the whole system. That would be a Luma sysmodule, which is a different project.
+
+The exheader now asks for the `soc:U` (network), `ptm:sets` (clock) and `ps:ps` (random numbers) services, so install the new CIA over the old one.
+
 ### Names
 
 Titles are named from the HOME icon cache (`Cache.dat` and `CacheD.dat`), the same names HOME shows, including homebrew and injects. Every name seen is also kept in `sdmc:/3ds/HomeTidy/names.txt` (`<title id><TAB><name>`), which fills the gaps if part of the cache can't be read on a later run. You can edit that file to rename a title for sorting. If a title has no name from either source the sort is switched off rather than guess.
@@ -80,16 +98,20 @@ The CIA is built by hand, not in CI, because `makerom` and `bannertool` aren't p
 3. Run `./scripts/build-cia.sh`, then `shasum -a 256 out/hometidy-*.cia > out/SHA256SUMS.txt`.
 4. Upload `out/hometidy-*.cia` and the sums to a GitHub release.
 
-Tests for the portable core (sorting, layout, icons, safe writes with injected failures) run on the host with a normal C compiler:
+Tests for the portable core (sorting, layout, icons, safe writes with injected failures, NTP replies, time zones and daylight saving) run on the host with a normal C compiler:
 
 ```sh
 make -C tests test
 ```
 
+The time zone test compares every country and zone with the IANA database for 2026-2036 (`tests/tz_golden.h`). When a country changes its daylight saving, regenerate it with `python3 tests/gen_tz_golden.py > tests/tz_golden.h` on a machine with current tzdata, then fix `source/core/tz.c` until the test passes.
+
 See [docs/FORMAT.md](docs/FORMAT.md) for the file layouts the code relies on.
 
 ## Limits
 
+- The network clock changes the console's date and time. Games that use the clock (Play Coins, daily events) will see the new time. Turn auto-set off with **Y** if you want to keep a different time.
+- The time zone rules are code, not a database. A country that changes its rules needs a new release.
 - One CIA per region (see above). If you install the wrong region's build, the app says which one your console needs.
 - The layout offsets come from HomeMenuEditor3DS and are checked by file size. I have only run this against an EUR console's files, so the other regions are untested.
 - If HOME has changed its files since the app started (for example after you moved an icon without leaving the app), re-open the app before applying.

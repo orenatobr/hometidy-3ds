@@ -1,12 +1,12 @@
-/* HomeTidy boot launcher: a tiny 3DSX that starts the clock service and then opens the homebrew menu.
+/* HomeTidy boot launcher: a tiny 3DSX that starts the clock service and then goes to HOME.
  *
- * Installed as sdmc:/boot.3dsx with Luma's autoboot_mode = 3ds, it runs once per boot. Luma can start
- * it through NS without the HOME Menu. In 0.6.1 the launcher drew nothing and left at once, and
- * that console stayed on a black screen (the service itself had started fine). So it now draws a
- * line of text and hands over to the homebrew menu it replaced, kept at
- * sdmc:/3ds/HomeTidy/hbmenu.3dsx, the way Luma's own autoboot opens it; leaving that menu goes to
- * HOME. If it cannot hand over it waits for START, visibly.
- * What it did is in sdmc:/3ds/HomeTidy/boot.log.
+ * Installed as sdmc:/boot.3dsx with Luma's autoboot_mode = 3ds, it runs once per boot (HOME starts
+ * it, autoboot_3ds_use_ns = 0). Leaving it returns to HOME. 0.6.1 left at once and one console
+ * stayed on a black screen, so it now draws a line of text and waits until the console has been up
+ * for SETTLE_S seconds before leaving; that wait is a guess at how long HOME needs, not a measured
+ * figure. Holding L, or running it by hand from the homebrew menu (uptime past BOOT_PHASE_S), opens
+ * the homebrew menu it replaced, kept at sdmc:/3ds/HomeTidy/hbmenu.3dsx, instead. If it cannot hand
+ * over it waits for START, visibly. What it did is in sdmc:/3ds/HomeTidy/boot.log, with uptimes.
  */
 #include <3ds.h>
 #include <stdio.h>
@@ -18,6 +18,8 @@
 #define HBMENU_PATH "/3ds/HomeTidy/hbmenu.3dsx"
 #define HBMENU_ARG0 "sdmc:/3ds/HomeTidy/hbmenu.3dsx"
 #define LOG_PATH "sdmc:/3ds/HomeTidy/boot.log"
+#define SETTLE_S 30      /* at power on, wait for this uptime before leaving for HOME */
+#define BOOT_PHASE_S 120 /* under this uptime the launch is taken as the autoboot one */
 
 /* Luma3DS's hb:ldr (what hbmenu uses): name the 3DSX the next launch of this title loads. It is a
  * kernel port, reached with svcConnectToPort like hbmenu does. srvGetServiceHandle would wait for
@@ -60,6 +62,8 @@ static void show_for(int frames)
     }
 }
 
+static unsigned uptime_s(void) { return (unsigned)(svcGetSystemTick() / SYSCLOCK_ARM11); }
+
 int main(void)
 {
     gfxInitDefault();
@@ -67,7 +71,7 @@ int main(void)
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/HomeTidy", 0777);
     FILE *lg = fopen(LOG_PATH, "w");
-#define LOG(...) do { if (lg) { fprintf(lg, __VA_ARGS__); fputc('\n', lg); fflush(lg); } } while (0)
+#define LOG(...) do { if (lg) { fprintf(lg, "%3us ", uptime_s()); fprintf(lg, __VA_ARGS__); fputc('\n', lg); fflush(lg); } } while (0)
 
     printf("HomeTidy clock service\n\n");
     LOG("launcher: up");
@@ -79,32 +83,47 @@ int main(void)
     printf("\n");
     LOG("launcher: service %s rc %08X", WHAT[st], (unsigned)rc);
 
-    bool chained = false;
-    FILE *f = fopen("sdmc:" HBMENU_PATH, "rb");
-    if (f) {
-        fclose(f);
-        Result r = set_next_3dsx(HBMENU_PATH, HBMENU_ARG0);
-        LOG("launcher: hand over to the homebrew menu rc %08X", (unsigned)r);
-        if (R_SUCCEEDED(r)) {
-            aptSetChainloaderToSelf();
-            chained = true;
-        }
-    } else {
-        LOG("launcher: no %s", HBMENU_PATH);
-    }
-
-    if (chained) {
-        printf("\nOpening the homebrew menu...\n");
-        show_for(90); /* about a second and a half, long enough to read */
-    } else {
-        printf("\nCould not open the homebrew menu.\nPress START to exit.\n");
-        while (aptMainLoop()) {
+    /* at power on go to HOME; by hand, or with L held, open the homebrew menu */
+    bool to_menu = uptime_s() >= BOOT_PHASE_S;
+    if (!to_menu) {
+        printf("\nOpening HOME. Hold L for the homebrew menu.\n");
+        while (aptMainLoop() && uptime_s() < SETTLE_S) {
             hidScanInput();
-            if (hidKeysDown() & KEY_START) break;
+            if (hidKeysHeld() & KEY_L) {
+                to_menu = true;
+                break;
+            }
             show_for(1);
         }
     }
-    LOG("launcher: done");
+
+    bool chained = false;
+    if (to_menu) {
+        FILE *f = fopen("sdmc:" HBMENU_PATH, "rb");
+        if (f) {
+            fclose(f);
+            Result r = set_next_3dsx(HBMENU_PATH, HBMENU_ARG0);
+            LOG("launcher: hand over to the homebrew menu rc %08X", (unsigned)r);
+            if (R_SUCCEEDED(r)) {
+                aptSetChainloaderToSelf();
+                chained = true;
+            }
+        } else {
+            LOG("launcher: no %s", HBMENU_PATH);
+        }
+        if (chained) {
+            printf("\nOpening the homebrew menu...\n");
+            show_for(90); /* about a second and a half, long enough to read */
+        } else {
+            printf("\nCould not open the homebrew menu.\nPress START to exit.\n");
+            while (aptMainLoop()) {
+                hidScanInput();
+                if (hidKeysDown() & KEY_START) break;
+                show_for(1);
+            }
+        }
+    }
+    LOG("launcher: leaving for %s", to_menu ? "the homebrew menu" : "HOME");
     if (lg) fclose(lg);
     gfxExit();
     return 0;

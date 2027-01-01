@@ -23,7 +23,8 @@
 #define RETRY_MAX_MS (15 * 60 * 1000LL)
 #define NO_WIFI_MS (15 * 1000LL)
 #define CHECK_MS 2000LL                   /* how often the console clock is compared with network time */
-#define SET_RETRY_MS (10 * 60 * 1000LL)   /* wait after a set that did not take, so a refusing service is not hammered */
+#define SET_RETRY_MS (10 * 60 * 1000LL)   /* wait after a set the service refused, so it is not hammered */
+#define SET_UNVERIFIED_MS (60 * 60 * 1000LL) /* wait after a set that was accepted but not seen: each set is a NAND write */
 #define QUERY_TIMEOUT_MS 2500
 #define NTP_UNIX_MS_1900 2208988800000LL  /* osGetTime() counts from 1900 */
 #define Y2K_UNIX_MS 946684800000LL        /* ptm times count from 2000 */
@@ -44,7 +45,7 @@ static struct {
     NtpStatus ntp_err;
     const TzCountry *country;
     unsigned zone_idx;
-    bool confirmed, apply, set_done;
+    bool confirmed, apply, set_done, set_unverified;
     uint32_t set_rc;
     int64_t diff_ms;
 } G;
@@ -81,6 +82,16 @@ static void cfg_save(void)
     fprintf(f, "apply=%d\n", G.apply ? 1 : 0);
     LightLock_Unlock(&G.lock);
     fclose(f);
+}
+
+/* Zone from the console's state or province (CFG block 0x000B0002), -1 when it does not settle it. */
+static int state_zone(const TzCountry *c)
+{
+    static uint8_t blk[0x800]; /* big buffers are static: the 3DS main thread stack is small */
+    if (!c || R_FAILED(cfguInit())) return -1;
+    Result rc = CFGU_GetConfigInfoBlk2(sizeof blk, 0x000B0002, blk);
+    cfguExit();
+    return R_SUCCEEDED(rc) ? tz_zone_of_state(c, blk, sizeof blk) : -1;
 }
 
 /* Country of the console (System Settings > Profile): CFG block 0x000B0000, byte 3. */
@@ -144,6 +155,7 @@ static bool query_host(const char *host, NtpSample *out)
             NtpStatus st = ntp_reply(rep, (size_t)n, nonce, t4 - t1, out);
             if (st == NTP_OK) {
                 out->at_ms = t4;
+                out->peer = to.sin_addr.s_addr;
                 ok = true;
             } else {
                 LightLock_Lock(&G.lock);
@@ -227,13 +239,14 @@ static void reconcile(int64_t *next_set_ok)
     }
     LightLock_Lock(&G.lock);
     G.set_done = took;
-    G.set_rc = took ? 0 : R_FAILED(rc) ? (uint32_t)rc : 0xFFFFFFFFu;
+    G.set_unverified = !took && R_SUCCEEDED(rc); /* accepted, but the console clock has not shown it yet */
+    G.set_rc = R_FAILED(rc) ? (uint32_t)rc : 0;
     if (took) { /* the console clock jumped: rebase the anchor on the new reading */
         int64_t m3 = mono_ms();
         G.anchor = (PlanAnchor){plan_utc(&G.anchor, m3), m3, console_ms()};
         G.diff_ms = 0;
     } else {
-        *next_set_ok = mono + SET_RETRY_MS;
+        *next_set_ok = mono + (G.set_unverified ? SET_UNVERIFIED_MS : SET_RETRY_MS);
     }
     LightLock_Unlock(&G.lock);
 }
@@ -296,6 +309,13 @@ void clk_start(void)
     G.country = country_detect();
     cfg_load();
     if (G.country && G.country->n == 1) G.confirmed = true; /* nothing to choose */
+    if (G.country && !G.confirmed) { /* a saved choice wins; otherwise the console's state may settle it */
+        int z = state_zone(G.country);
+        if (z >= 0) {
+            G.zone_idx = (unsigned)z;
+            G.confirmed = true;
+        }
+    }
     G.state = CLK_NO_WIFI;
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
@@ -322,6 +342,7 @@ void clk_info(ClkInfo *o)
     o->delay_ms = G.delay_ms;
     o->console_diff_ms = G.diff_ms;
     o->set_done = G.set_done;
+    o->set_unverified = G.set_unverified;
     o->set_rc = G.set_rc;
     o->ntp_err = G.ntp_err;
     const TzZone *z = NULL;

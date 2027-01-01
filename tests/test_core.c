@@ -489,6 +489,42 @@ static void test_tz_golden(void)
     }
 }
 
+/* Build CFG block 0x000B0002: 16 UTF-16 names of 0x80 bytes. Characters above 0x7F are taken as Latin-1. */
+static void put_state(uint8_t *blk, int lang, const char *utf8_latin1)
+{
+    uint8_t *p = blk + lang * 0x80;
+    for (size_t i = 0; utf8_latin1[i] && i < 63; i++) { p[2 * i] = (uint8_t)utf8_latin1[i]; p[2 * i + 1] = 0; }
+}
+
+static int zone_of(unsigned country, int lang, const char *name)
+{
+    static uint8_t blk[0x800];
+    memset(blk, 0, sizeof blk);
+    if (name) put_state(blk, lang, name);
+    return tz_zone_of_state(tz_country(country), blk, sizeof blk);
+}
+
+static void test_tz_states(void)
+{
+    CHECK(zone_of(49, 1, "California") == 4 && zone_of(49, 1, "CALIFORNIA") == 4);
+    CHECK(zone_of(49, 1, "New York") == 0 && zone_of(49, 1, "West Virginia") == 0 && zone_of(49, 1, "North Carolina") == 0);
+    CHECK(zone_of(49, 1, "Washington, D.C.") == 0 && zone_of(49, 1, "Washington DC") == 0 && zone_of(49, 1, "Washington") == 4);
+    CHECK(zone_of(49, 1, "Arkansas") == 1 && zone_of(49, 1, "Arizona") == 3 && zone_of(49, 1, "Hawaii") == 6);
+    CHECK(zone_of(49, 1, "Texas") == -1 && zone_of(49, 1, "Florida") == -1 && zone_of(49, 1, "Indiana") == -1); /* split states */
+    CHECK(zone_of(49, 1, NULL) == -1 && zone_of(49, 1, "Nowhere") == -1);
+    CHECK(zone_of(18, 0, "Ontario") == 0 && zone_of(18, 0, "Saskatchewan") == 4 && zone_of(18, 0, "Yukon") == -1);
+    CHECK(zone_of(65, 1, "Queensland") == 2 && zone_of(65, 1, "Western Australia") == 4 && zone_of(65, 1, "South Australia") == 1);
+    CHECK(zone_of(16, 9, "Acre") == 2 && zone_of(16, 9, "Mato Grosso do Sul") == 1 && zone_of(16, 9, "Bahia") == 0);
+    CHECK(zone_of(36, 5, "Baja California Sur") == 2 && zone_of(36, 5, "Baja California") == 3 && zone_of(36, 5, "Jalisco") == 0);
+    CHECK(zone_of(105, 5, "Las Palmas") == 1 && zone_of(105, 5, "Madrid") == 0 && zone_of(105, 5, NULL) == -1);
+    CHECK(zone_of(98, 9, "Azores") == 1 && zone_of(98, 9, "A\xE7ores") == 1 && zone_of(98, 9, "Lisboa") == 0);
+    CHECK(zone_of(20, 5, "Magallanes") == 1 && zone_of(20, 5, "Valpara\xED" "so") == 0);
+    /* a country with the same zone everywhere, or with no rule for it, says nothing */
+    CHECK(zone_of(100, 1, "Moscow") == -1 && zone_of(152, 1, "Bali") == -1);
+    /* the name can sit in any language entry */
+    CHECK(zone_of(49, 15, "Oregon") == 4);
+}
+
 /* ---- NTP --------------------------------------------------------------------------------- */
 
 static void put_ts(uint8_t *p, int64_t unix_ms)
@@ -562,9 +598,9 @@ static void test_ntp(void)
 static void test_ntp_agree(void)
 {
     /* samples taken at different local times: what must agree is "UTC minus local clock" */
-    NtpSample a = {.utc_ms = 2000000100000LL, .at_ms = 100, .delay_ms = 50};
-    NtpSample b = {.utc_ms = 2000000100500LL, .at_ms = 200, .delay_ms = 20}; /* same clock, 400 ms apart */
-    NtpSample liar = {.utc_ms = 2000000099900LL + 300 + 3600000, .at_ms = 300, .delay_ms = 1};
+    NtpSample a = {.utc_ms = 2000000100000LL, .at_ms = 100, .delay_ms = 50, .peer = 1};
+    NtpSample b = {.utc_ms = 2000000100500LL, .at_ms = 200, .delay_ms = 20, .peer = 2}; /* same clock, 400 ms apart */
+    NtpSample liar = {.utc_ms = 2000000099900LL + 300 + 3600000, .at_ms = 300, .delay_ms = 1, .peer = 3};
     NtpSample v[3];
 
     v[0] = a;
@@ -577,7 +613,20 @@ static void test_ntp_agree(void)
     CHECK(ntp_agree(v, 3) == &v[2]); /* a liar with a great delay does not win */
     NtpSample w[4] = {a, b, liar, liar};
     w[3].utc_ms += 7200000;
+    w[3].peer = 4;
     CHECK(ntp_agree(w, 4) == NULL); /* 2 of 4 is not a majority */
+
+    /* two names that lead to the same server are one vote, and an unknown address never adds one */
+    NtpSample twin = b;
+    twin.peer = a.peer;
+    NtpSample pair[2] = {a, twin};
+    CHECK(ntp_agree(pair, 2) == NULL);
+    twin.peer = 0;
+    pair[1] = twin; pair[0].peer = 0;
+    CHECK(ntp_agree(pair, 2) == NULL);
+    NtpSample trio[3] = {a, twin, b};
+    trio[1].peer = a.peer; /* a and its twin, plus b: two real servers agree */
+    CHECK(ntp_agree(trio, 3) != NULL);
 }
 
 static void test_plan(void)
@@ -648,6 +697,7 @@ int main(void)
     test_store_icons();
     test_tz_transitions();
     test_tz_golden();
+    test_tz_states();
     test_ntp();
     test_ntp_agree();
     test_plan();

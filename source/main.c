@@ -818,6 +818,8 @@ static void draw_clock(void)
         if (c.set_rc) {
             snprintf(s, sizeof s, tr(S_CLK_SET_FAIL), (unsigned long)c.set_rc);
             ui_text_center(TOP_W / 2, 194, 0.45f, COL_DANGER, s);
+        } else if (c.set_unverified) {
+            ui_text_center(TOP_W / 2, 194, 0.45f, COL_WARN, tr(S_CLK_SET_UNVERIFIED));
         } else if (c.console_diff_ms > -2000 && c.console_diff_ms < 2000) {
             ui_text_center(TOP_W / 2, 194, 0.45f, COL_FG_MUTED, tr(S_CLK_DIFF_OK));
         } else {

@@ -33,6 +33,7 @@ typedef struct {
     int32_t delay_ms;        /* round trip of that reading */
     int64_t console_diff_ms; /* console clock minus network local time, at the last check */
     bool set_done;           /* the console clock was set by HomeTidy and read back right */
+    bool set_unverified;     /* the set was accepted but the console clock has not shown it yet */
     uint32_t set_rc;         /* result of the last failed set, 0 when none */
     NtpStatus ntp_err;       /* why the last reply was refused */
 } ClkInfo;

@@ -20,6 +20,7 @@ typedef struct {
     int64_t at_ms;    /* local monotonic clock when the reply arrived, to compare samples taken apart */
     int32_t delay_ms; /* network round trip, server processing time taken out */
     uint8_t stratum;
+    uint32_t peer;    /* server IPv4 address: one vote per address, however many names lead to it */
 } NtpSample;
 
 typedef enum {
@@ -46,7 +47,8 @@ NtpStatus ntp_reply(const uint8_t *pkt, size_t len, uint64_t nonce, int64_t rtt_
 bool ntp_plausible(int64_t utc_ms);
 
 /** The sample to trust among @p n: the lowest delay of the largest group of samples that agree
- *  within NTP_AGREE_MS, provided at least two agree. NULL when no two servers agree. */
+ *  within NTP_AGREE_MS, provided a majority agree and at least two different servers (peer != 0).
+ *  NULL otherwise. */
 const NtpSample *ntp_agree(const NtpSample *s, size_t n);
 
 #endif

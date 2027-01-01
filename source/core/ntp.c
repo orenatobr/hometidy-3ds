@@ -58,7 +58,13 @@ const NtpSample *ntp_agree(const NtpSample *s, size_t n)
         size_t votes = 0;
         for (size_t j = 0; j < n; j++) { /* compare "UTC minus local clock": it is the same for every sample of a true clock */
             int64_t d = (s[i].utc_ms - s[i].at_ms) - (s[j].utc_ms - s[j].at_ms);
-            votes += (d < 0 ? -d : d) <= NTP_AGREE_MS;
+            if ((d < 0 ? -d : d) > NTP_AGREE_MS) continue;
+            bool dup = false; /* a second name for a server already counted adds nothing */
+            for (size_t k = 0; k < j && !dup; k++) {
+                int64_t e = (s[i].utc_ms - s[i].at_ms) - (s[k].utc_ms - s[k].at_ms);
+                dup = (e < 0 ? -e : e) <= NTP_AGREE_MS && (s[k].peer == s[j].peer || !s[j].peer);
+            }
+            votes += !dup;
         }
         if (votes > best_votes || (votes == best_votes && best && s[i].delay_ms < best->delay_ms)) {
             best = &s[i];

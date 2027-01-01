@@ -41,6 +41,14 @@ const TzCountry *tz_country_at(size_t i);
 /** Candidate @p i (< c->n) of a country. */
 const TzZone *tz_zone(const TzCountry *c, unsigned i);
 
+/** Zone of the state or province set on the console, or -1 when it does not settle the zone.
+ *
+ *  @p blk is CFG block 0x000B0002: 16 UTF-16 names of 0x80 bytes, one per language (not all
+ *  filled). Every name is searched, so the console's language does not matter. For a country
+ *  whose zones differ only on a few islands or border regions (ES, PT, BR, MX, CL), any other
+ *  state means the default zone. Split states (Texas, Florida...) give -1: the user chooses. */
+int tz_zone_of_state(const TzCountry *c, const uint8_t *blk, size_t len);
+
 /** Offset from UTC in minutes at the UTC instant @p utc_s (Unix seconds); @p dst, if not NULL, says
  *  whether daylight saving is in effect. */
 int tz_offset_min(const TzZone *z, int64_t utc_s, bool *dst);

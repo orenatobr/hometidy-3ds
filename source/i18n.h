@@ -77,6 +77,7 @@
     X(CLK_DIFF_OK, "Console clock matches") \
     X(CLK_DIFF, "Console clock is off by %s") \
     X(CLK_DIFF_LEFT, "Auto-set is off, so it is left alone") \
+    X(CLK_SET_UNVERIFIED, "Clock sent to the console, waiting to see it") \
     X(CLK_SET_FAIL, "Could not set the console clock (%08lX)") \
     X(CLK_SYNC_NOW, "Sync now") \
     X(CLK_ZONE_USE, "Use this time zone") \

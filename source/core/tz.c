@@ -1,5 +1,7 @@
 #include "tz.h"
 
+#include <string.h>
+
 /* Every zone a 3DS country can land in. Zones that behave the same share a representative
  * name; names that differ only by city exist so a multi-zone country lists real places.
  * The rules below are the ones in force since 2023 (tests/tz_golden.h checks them against
@@ -233,3 +235,69 @@ const TzCountry *tz_country(unsigned id)
 }
 
 const TzZone *tz_zone(const TzCountry *c, unsigned i) { return &ZONES[c->zone[i < c->n ? i : 0]]; }
+
+/* State names, lower case, ASCII only (anything else is read as '?'). The first match in the
+ * table wins. Only states that lie (all but a few thousand people) inside one zone are listed;
+ * zone numbers are the candidate order in COUNTRIES. */
+typedef struct {
+    uint8_t country;
+    const char *key;
+    uint8_t zone;
+} StateRule;
+
+static const StateRule STATE_RULES[] = {
+    /* US: 0 Eastern, 1 Central, 2 Mountain, 3 Arizona, 4 Pacific, 5 Alaska, 6 Hawaii. Washington, D.C. before Washington. */
+    {49, "d.c.", 0}, {49, "washington dc", 0}, {49, "columbia", 0}, {49, "connecticut", 0}, {49, "delaware", 0},
+    {49, "georgia", 0}, {49, "maine", 0}, {49, "maryland", 0}, {49, "massachusetts", 0}, {49, "michigan", 0},
+    {49, "new hampshire", 0}, {49, "new jersey", 0}, {49, "new york", 0}, {49, "carolina", 0}, {49, "ohio", 0},
+    {49, "pennsylvania", 0}, {49, "rhode island", 0}, {49, "vermont", 0}, {49, "virginia", 0},
+    {49, "alabama", 1}, {49, "arkansas", 1}, {49, "illinois", 1}, {49, "iowa", 1}, {49, "kansas", 1},
+    {49, "louisiana", 1}, {49, "minnesota", 1}, {49, "mississippi", 1}, {49, "missouri", 1}, {49, "oklahoma", 1},
+    {49, "wisconsin", 1},
+    {49, "colorado", 2}, {49, "montana", 2}, {49, "new mexico", 2}, {49, "utah", 2}, {49, "wyoming", 2},
+    {49, "arizona", 3},
+    {49, "california", 4}, {49, "nevada", 4}, {49, "oregon", 4}, {49, "washington", 4},
+    {49, "alaska", 5}, {49, "hawaii", 6},
+    /* Canada: 0 Toronto, 1 Halifax, 2 St. John's, 3 Winnipeg, 4 Regina, 5 Edmonton, 6 Vancouver */
+    {18, "ontario", 0}, {18, "quebec", 0}, {18, "qu?bec", 0}, {18, "nova scotia", 1}, {18, "new brunswick", 1},
+    {18, "prince edward", 1}, {18, "newfoundland", 2}, {18, "manitoba", 3}, {18, "saskatchewan", 4},
+    {18, "alberta", 5}, {18, "british columbia", 6},
+    /* Australia: 0 Sydney, 1 Adelaide, 2 Brisbane, 3 Darwin, 4 Perth */
+    {65, "new south wales", 0}, {65, "victoria", 0}, {65, "tasmania", 0}, {65, "capital territory", 0},
+    {65, "south australia", 1}, {65, "queensland", 2}, {65, "northern territory", 3}, {65, "western australia", 4},
+    /* Brazil: 1 Manaus, 2 Rio Branco; any other state is Brasilia time */
+    {16, "amazonas", 1}, {16, "mato grosso", 1}, {16, "rond", 1}, {16, "roraima", 1}, {16, "acre", 2},
+    /* Mexico: 1 Cancun, 2 Hermosillo, 3 Tijuana ("baja california sur" must come first) */
+    {36, "quintana roo", 1}, {36, "sonora", 2}, {36, "sinaloa", 2}, {36, "nayarit", 2},
+    {36, "baja california sur", 2}, {36, "baja california", 3},
+    /* Chile: 1 Punta Arenas */
+    {20, "magallanes", 1},
+    /* Spain: 1 Canary Islands. Portugal: 1 Azores */
+    {105, "canar", 1}, {105, "palmas", 1}, {105, "tenerife", 1},
+    {98, "azores", 1}, {98, "acores", 1}, {98, "a?ores", 1},
+};
+
+static bool mainland_default(unsigned country)
+{
+    return country == 105 || country == 98 || country == 16 || country == 36 || country == 20;
+}
+
+int tz_zone_of_state(const TzCountry *c, const uint8_t *blk, size_t len)
+{
+    bool named = false;
+    for (size_t e = 0; (e + 1) * 0x80 <= len; e++) {
+        char s[65];
+        size_t i = 0;
+        for (; i < 64; i++) {
+            unsigned u = blk[e * 0x80 + 2 * i] | (unsigned)blk[e * 0x80 + 2 * i + 1] << 8;
+            if (!u) break;
+            s[i] = u < 128 ? (char)(u >= 'A' && u <= 'Z' ? u + 32 : u) : '?';
+        }
+        s[i] = '\0';
+        named |= i > 0;
+        for (size_t r = 0; i && r < sizeof STATE_RULES / sizeof *STATE_RULES; r++)
+            if (STATE_RULES[r].country == c->id && STATE_RULES[r].zone < c->n && strstr(s, STATE_RULES[r].key))
+                return STATE_RULES[r].zone;
+    }
+    return named && mainland_default(c->id) ? 0 : -1;
+}

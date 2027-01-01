@@ -39,9 +39,6 @@ typedef struct {
     NtpStatus ntp_err;       /* why the last reply was refused */
 } ClkInfo;
 
-/** True when the background service has a fresh heartbeat on the SD card. */
-bool clockd_alive(void);
-
 /** Read the country and saved choices, then start the thread. Safe to call once. */
 void clk_start(void);
 /** Stop the thread and free its resources. */

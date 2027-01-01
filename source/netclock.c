@@ -12,11 +12,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "clockd_launch.h"
 #include "core/plan.h"
 #include "core/tz.h"
 
 #define CFG_PATH "sdmc:/3ds/HomeTidy/clock.cfg"
-#define STATUS_PATH "sdmc:/3ds/HomeTidy/clockd.status"
 #define SOC_BUF_SIZE 0x20000
 #define THREAD_STACK 0x8000
 #define SYNC_OK_MS (60 * 60 * 1000LL)     /* next reading after a good one */
@@ -101,18 +101,6 @@ static void cfg_save(void)
 
 /* ---- background service heartbeat ---------------------------------------------------- */
 
-bool clockd_alive(void)
-{
-    FILE *f = fopen(STATUS_PATH, "r");
-    if (!f) return false;
-    long long hb = 0;
-    char line[64];
-    while (fgets(line, sizeof line, f))
-        if (sscanf(line, "hb=%lld", &hb) == 1) break;
-    fclose(f);
-    return plan_heartbeat_fresh(hb, console_ms());
-}
-
 #ifdef HT_CLOCKD
 /* What the app shows about the service. Written once a minute, on the SD card. */
 static void status_write(void)
@@ -123,7 +111,7 @@ static void status_write(void)
     LightLock_Unlock(&G.lock);
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/HomeTidy", 0777);
-    FILE *f = fopen(STATUS_PATH, "w");
+    FILE *f = fopen(CLOCKD_STATUS_PATH, "w");
     if (!f) return;
     fprintf(f, "hb=%lld\nstate=%d\nsynced_utc=%lld\nset_rc=%08X\n", (long long)console_ms(), state, synced, (unsigned)set_rc);
     fclose(f);

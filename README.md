@@ -81,10 +81,23 @@ A thread of the app stops when you press HOME, put the console to sleep or leave
 
 Things to know:
 
-- **Nothing starts at boot.** The service lives from the moment HomeTidy launches it until the console is shut down or rebooted. After each boot, open HomeTidy once.
+- **Nothing starts at boot by itself.** Luma3DS loads the service only when something launches it (see *Starting it at every boot* below); without that, open HomeTidy once after each boot.
 - While the service runs it is the only one that sets the clock; the app keeps showing the status and saving your choices (time zone, auto-set), which the service rereads every 30 seconds.
 - Sleep mode pauses it, as it does every process; after waking it notices the clock moved and reads the network again before touching anything.
-- Uninstall: delete `sd:/luma/sysmodules/0004013000F7D402.cxi` and reboot. The service is only loaded when HomeTidy launches it, so a missing or broken file cannot stop the console from booting.
+- Uninstall: turn autoboot off (below), delete `sd:/luma/sysmodules/0004013000F7D402.cxi` and reboot. The service is only loaded when HomeTidy launches it, so a missing or broken file cannot stop the console from booting.
+
+#### Starting it at every boot (optional)
+
+No Luma3DS setting starts a custom system module by itself (Plug-n-play and HorizonM have the same limit), but Luma can autoboot a homebrew title, and that gives a hook. `clockd-boot.3dsx` is a tiny launcher: with `autoboot_mode = 3ds` Luma opens HOME, HOME runs `sd:/boot.3dsx`, the launcher starts the service and returns to HOME. Try the service by hand first (open HomeTidy and see "Background service on"), then:
+
+```sh
+./scripts/autoboot.sh on clockd-boot.3dsx     # the console's ftpd must be open; HOMETIDY_FTP=ip:port if it is not 192.168.1.75:5000
+./scripts/autoboot.sh off                     # undo
+```
+
+What `on` changes on the SD card: your current `/boot.3dsx` (the homebrew menu) is copied to `/3ds/HomeTidy/hbmenu.3dsx`, the launcher takes its place, and `autoboot_mode` becomes `3ds` in `/luma/config.ini` (original kept as `config.ini.hometidy.bak`). Opening `boot.3dsx` later by hand, or with **L** held, hands over to the saved homebrew menu, so it keeps working.
+
+Know the limits: this is Luma's autoboot feature and it has its own known problems (for example, [a forced shutdown with the power button can leave NS in a bad state on the next boot](https://github.com/LumaTeam/Luma3DS/issues/1882)). If the console ever misbehaves at boot, hold **Select** while powering on to open Luma's boot menu and turn autoboot off, or take the SD card out and set `autoboot_mode = off`.
 
 ### Names
 
@@ -109,6 +122,7 @@ The clock service is a separate program with its own ELF and exheader (`meta/clo
 ```sh
 docker run --rm -v "$PWD":/work -w /work devkitpro/devkitarm make -f Makefile.clockd
 ./scripts/build-clockd.sh     # writes out/0004013000F7D402.cxi
+docker run --rm -v "$PWD":/work -w /work devkitpro/devkitarm make -f Makefile.boot   # writes clockd-boot.3dsx
 ```
 
 ### Releasing
@@ -119,7 +133,7 @@ The CIA is built by hand, not in CI, because `makerom` and `bannertool` aren't p
 2. Get `makerom` ([3DSGuy/Project_CTR](https://github.com/3DSGuy/Project_CTR), tag `makerom-v0.18.4`) and `bannertool` ([carstene1ns/3ds-bannertool](https://github.com/carstene1ns/3ds-bannertool)) and put them on your `PATH`.
 3. Run `./scripts/build-cia.sh`, then `shasum -a 256 out/hometidy-*.cia > out/SHA256SUMS.txt`.
 4. Build the clock service as above and sum it too (`shasum -a 256 out/*.cia out/*.cxi > out/SHA256SUMS.txt`).
-5. Upload `out/hometidy-*.cia`, `out/0004013000F7D402.cxi` and the sums to a GitHub release.
+5. Upload `out/hometidy-*.cia`, `out/0004013000F7D402.cxi`, `clockd-boot.3dsx` and the sums to a GitHub release.
 
 Tests for the portable core (sorting, layout, icons, safe writes with injected failures, NTP replies, time zones and daylight saving) run on the host with a normal C compiler:
 

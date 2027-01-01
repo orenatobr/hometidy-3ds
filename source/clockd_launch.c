@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "netclock.h"
+#include "core/plan.h"
 
 /* Luma3DS SVC 0xB0: op 0 hands back a copy of the client session of a service. */
 static Result control_service(u32 op, Handle *out, const char *name)

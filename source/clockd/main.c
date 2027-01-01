@@ -8,6 +8,7 @@
 #include <3ds.h>
 #include <stdlib.h>
 
+#include "../clockd_launch.h"
 #include "../netclock.h"
 
 #define SRV_NOTIFY_TERMINATE 0x100

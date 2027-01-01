@@ -29,6 +29,7 @@ typedef struct {
     unsigned zone_idx, zone_n;
     bool zone_confirmed;     /* false: the country spans zones and the user has not chosen one yet */
     bool apply;              /* keep the console clock set from network time */
+    bool daemon;             /* the background service is running and owns the clock */
     int64_t age_s;           /* seconds since the last good reading */
     int32_t delay_ms;        /* round trip of that reading */
     int64_t console_diff_ms; /* console clock minus network local time, at the last check */
@@ -37,6 +38,9 @@ typedef struct {
     uint32_t set_rc;         /* result of the last failed set, 0 when none */
     NtpStatus ntp_err;       /* why the last reply was refused */
 } ClkInfo;
+
+/** True when the background service has a fresh heartbeat on the SD card. */
+bool clockd_alive(void);
 
 /** Read the country and saved choices, then start the thread. Safe to call once. */
 void clk_start(void);

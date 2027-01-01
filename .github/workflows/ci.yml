@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the 3DSX
         run: make
+      - name: Build the clock service
+        run: make -f Makefile.clockd
       - uses: actions/upload-artifact@v4
         with:
           name: hometidy-3dsx

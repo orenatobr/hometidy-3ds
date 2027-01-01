@@ -16,6 +16,7 @@
 #include "core/store.h"
 #include "fsio.h"
 #include "i18n.h"
+#include "clockd_launch.h"
 #include "netclock.h"
 #include "region.h"
 #include "ui.h"
@@ -71,6 +72,8 @@ typedef struct {
     char after_label[32];
 
     int menu_focus;
+    ClockdState clockd;
+    u32 clockd_rc;
     u32 reboot_rc;
     u64 reboot_at;
 } App;
@@ -791,7 +794,7 @@ static void draw_error(App *a)
     ui_button(20, 150, 280, 52, b, true, true);
 }
 
-static void draw_clock(void)
+static void draw_clock(const App *a)
 {
     char s[96], u[48], z[96];
     ClkInfo c;
@@ -830,6 +833,15 @@ static void draw_clock(void)
         }
     }
 
+    if (c.daemon) {
+        snprintf(s, sizeof s, "%s", tr(S_CLKD_RUNNING));
+    } else if (a->clockd == CLOCKD_FAILED) {
+        snprintf(s, sizeof s, tr(S_CLKD_FAILED), (unsigned long)a->clockd_rc);
+    } else {
+        snprintf(s, sizeof s, "%s", tr(a->clockd == CLOCKD_LAUNCHED ? S_CLKD_LAUNCHED : S_CLKD_NOT_INSTALLED));
+    }
+    ui_text(12, 222, 0.38f, c.daemon ? COL_ACCENT : COL_FG_MUTED, s, TOP_W - 24);
+
     ui_bottom();
     char b[96];
     snprintf(b, sizeof b, "A  %s", tr(S_CLK_SYNC_NOW));
@@ -860,7 +872,7 @@ static void draw(App *a)
     case ST_SORT_CONFIRM:
     case ST_RESTORE_CONFIRM: draw_confirm(a); break;
     case ST_MARK: draw_mark(a); break;
-    case ST_CLOCK: draw_clock(); break;
+    case ST_CLOCK: draw_clock(a); break;
     case ST_DONE: draw_done(a); break;
     case ST_ERROR: draw_error(a); break;
     case ST_REBOOT:
@@ -881,6 +893,7 @@ int main(void)
     a->state = ST_LOADING;
     a->region = region_detect();
     clk_start();
+    a->clockd = clockd_start(&a->clockd_rc);
 
     while (aptMainLoop() && !a->quit) {
         hidScanInput();

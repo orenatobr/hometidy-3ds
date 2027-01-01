@@ -16,6 +16,7 @@
 #include "core/tz.h"
 
 #define CFG_PATH "sdmc:/3ds/HomeTidy/clock.cfg"
+#define STATUS_PATH "sdmc:/3ds/HomeTidy/clockd.status"
 #define SOC_BUF_SIZE 0x20000
 #define THREAD_STACK 0x8000
 #define SYNC_OK_MS (60 * 60 * 1000LL)     /* next reading after a good one */
@@ -26,6 +27,9 @@
 #define SET_RETRY_MS (10 * 60 * 1000LL)   /* wait after a set the service refused, so it is not hammered */
 #define SET_UNVERIFIED_MS (60 * 60 * 1000LL) /* wait after a set that was accepted but not seen: each set is a NAND write */
 #define QUERY_TIMEOUT_MS 2500
+#define CFG_POLL_MS (30 * 1000LL)         /* the service rereads the choices the app saved */
+#define HEARTBEAT_MS (60 * 1000LL)        /* the service says it is alive; the app looks every ALIVE_POLL_MS */
+#define ALIVE_POLL_MS (30 * 1000LL)
 #define NTP_UNIX_MS_1900 2208988800000LL  /* osGetTime() counts from 1900 */
 #define Y2K_UNIX_MS 946684800000LL        /* ptm times count from 2000 */
 
@@ -48,6 +52,7 @@ static struct {
     bool confirmed, apply, set_done, set_unverified;
     uint32_t set_rc;
     int64_t diff_ms;
+    atomic_int daemon_up; /* app only: the background service is running */
 } G;
 
 static int64_t mono_ms(void) { return (int64_t)(svcGetSystemTick() * 1000ULL / SYSCLOCK_ARM11); }
@@ -55,20 +60,30 @@ static int64_t console_ms(void) { return (int64_t)osGetTime() - NTP_UNIX_MS_1900
 
 /* ---- saved choices --------------------------------------------------------------------- */
 
+/* Read the saved choices. Called at start and, in the background service, again when the app saves. */
 static void cfg_load(void)
 {
-    G.apply = true;
+    bool apply = true, has_zone = false;
+    unsigned zone = 0;
     FILE *f = fopen(CFG_PATH, "r");
-    if (!f) return;
-    char line[96];
-    while (fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n")] = '\0';
-        if (!strcmp(line, "apply=0")) G.apply = false;
-        if (!strncmp(line, "zone=", 5) && G.country)
-            for (unsigned i = 0; i < G.country->n; i++)
-                if (!strcmp(tz_zone(G.country, i)->name, line + 5)) { G.zone_idx = i; G.confirmed = true; }
+    if (f) {
+        char line[96];
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = '\0';
+            if (!strcmp(line, "apply=0")) apply = false;
+            if (!strncmp(line, "zone=", 5) && G.country)
+                for (unsigned i = 0; i < G.country->n; i++)
+                    if (!strcmp(tz_zone(G.country, i)->name, line + 5)) { zone = i; has_zone = true; }
+        }
+        fclose(f);
     }
-    fclose(f);
+    LightLock_Lock(&G.lock);
+    G.apply = apply;
+    if (has_zone) {
+        G.zone_idx = zone;
+        G.confirmed = true;
+    }
+    LightLock_Unlock(&G.lock);
 }
 
 static void cfg_save(void)
@@ -83,6 +98,37 @@ static void cfg_save(void)
     LightLock_Unlock(&G.lock);
     fclose(f);
 }
+
+/* ---- background service heartbeat ---------------------------------------------------- */
+
+bool clockd_alive(void)
+{
+    FILE *f = fopen(STATUS_PATH, "r");
+    if (!f) return false;
+    long long hb = 0;
+    char line[64];
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "hb=%lld", &hb) == 1) break;
+    fclose(f);
+    return plan_heartbeat_fresh(hb, console_ms());
+}
+
+#ifdef HT_CLOCKD
+/* What the app shows about the service. Written once a minute, on the SD card. */
+static void status_write(void)
+{
+    LightLock_Lock(&G.lock);
+    long long synced = G.have ? (long long)G.anchor.utc_ms : 0;
+    int state = (int)G.state, set_rc = (int)G.set_rc;
+    LightLock_Unlock(&G.lock);
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/HomeTidy", 0777);
+    FILE *f = fopen(STATUS_PATH, "w");
+    if (!f) return;
+    fprintf(f, "hb=%lld\nstate=%d\nsynced_utc=%lld\nset_rc=%08X\n", (long long)console_ms(), state, synced, (unsigned)set_rc);
+    fclose(f);
+}
+#endif
 
 /* Zone from the console's state or province (CFG block 0x000B0002), -1 when it does not settle it. */
 static int state_zone(const TzCountry *c)
@@ -214,7 +260,7 @@ static Result set_console_time(int64_t local_ms)
 }
 
 /* Compare the console clock with network local time and fix it when it is off. */
-static void reconcile(int64_t *next_set_ok)
+static void reconcile(int64_t *next_set_ok, bool service_owns_clock)
 {
     int64_t mono = mono_ms(), con = console_ms();
     LightLock_Lock(&G.lock);
@@ -224,7 +270,7 @@ static void reconcile(int64_t *next_set_ok)
     }
     Plan p = {0};
     if (G.have && G.country) {
-        p = plan_console(&G.anchor, tz_zone(G.country, G.zone_idx), mono, con, G.confirmed && G.apply);
+        p = plan_console(&G.anchor, tz_zone(G.country, G.zone_idx), mono, con, G.confirmed && G.apply && !service_owns_clock);
         G.diff_ms = p.diff_ms;
     }
     LightLock_Unlock(&G.lock);
@@ -264,6 +310,11 @@ static void worker(void *arg)
 {
     (void)arg;
     int64_t next_sync = 0, next_check = 0, next_set_ok = 0, backoff = RETRY_MIN_MS;
+#ifdef HT_CLOCKD
+    int64_t next_cfg = 0, next_beat = 0;
+#else
+    int64_t next_alive = 0;
+#endif
     while (!atomic_load(&G.quit)) {
         int64_t now = mono_ms();
         if (atomic_exchange(&G.want_sync, 0)) {
@@ -295,8 +346,23 @@ static void worker(void *arg)
                 }
             }
         }
+#ifdef HT_CLOCKD
+        if (now >= next_cfg) {
+            cfg_load();
+            next_cfg = now + CFG_POLL_MS;
+        }
+        if (now >= next_beat) {
+            status_write();
+            next_beat = now + HEARTBEAT_MS;
+        }
+#else
+        if (now >= next_alive) { /* the background service, when it runs, is the only one to set the clock */
+            atomic_store(&G.daemon_up, clockd_alive());
+            next_alive = now + ALIVE_POLL_MS;
+        }
+#endif
         if (now >= next_check) {
-            reconcile(&next_set_ok);
+            reconcile(&next_set_ok, atomic_load(&G.daemon_up));
             next_check = now + CHECK_MS;
         }
         svcSleepThread(200 * 1000000LL);
@@ -338,6 +404,7 @@ void clk_info(ClkInfo *o)
     LightLock_Lock(&G.lock);
     o->state = G.state;
     o->apply = G.apply;
+    o->daemon = atomic_load(&G.daemon_up);
     o->zone_confirmed = G.confirmed;
     o->delay_ms = G.delay_ms;
     o->console_diff_ms = G.diff_ms;

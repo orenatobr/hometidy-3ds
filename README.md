@@ -75,30 +75,82 @@ The exheader now asks for the `soc:U` (network), `ptm:sets` (clock) and `ps:ps` 
 
 A thread of the app stops when you press HOME, put the console to sleep or leave. For the clock to keep being checked then, HomeTidy has a second program, the **clock service** (`0004013000F7D402.cxi`): a small system process, like the ones Luma3DS and Plug-n-play run. It does what the thread does (the same code), with no screen, and keeps running until you shut the console down.
 
-1. Luma3DS 12 or later, with **Enable loading external FIRMs and modules** and **Enable game patching** on (Luma's `START` menu at boot; both are `1` in `sd:/luma/config.ini`).
-2. Copy `0004013000F7D402.cxi` from the release to `sd:/luma/sysmodules/`.
-3. Open HomeTidy. On start it launches the service (the **Network clock** screen says "Background service on"). The service writes a heartbeat to `sdmc:/3ds/HomeTidy/clockd.status` every minute.
+Requirements: Luma3DS 12 or later, with **Enable loading external FIRMs and modules** and **Enable game patching** on (Luma's `START` menu at boot; both are `1` in `sd:/luma/config.ini`).
+
+1. Copy `0004013000F7D402.cxi` from the release to `sd:/luma/sysmodules/`.
+2. Open HomeTidy. On start it launches the service. The **Network clock** screen says "Background service on" once the service is running.
+3. Optional: start it at every boot (next section).
 
 Things to know:
 
-- **Nothing starts at boot by itself.** Luma3DS loads the service only when something launches it (see *Starting it at every boot* below); without that, open HomeTidy once after each boot.
+- **Nothing starts at boot by itself.** Luma3DS loads the service only when something launches it: HomeTidy, or the boot launcher below. Without either, open HomeTidy once after each boot.
 - While the service runs it is the only one that sets the clock; the app keeps showing the status and saving your choices (time zone, auto-set), which the service rereads every 30 seconds.
 - Sleep mode pauses it, as it does every process; after waking it notices the clock moved and reads the network again before touching anything.
-- **When it does not work**, read `sdmc:/3ds/HomeTidy/clockd.log` (what the service did and why it stopped, rewritten on each start) and `clockd.status`. If the service crashed, Luma3DS leaves `sd:/luma/dumps/arm11/crash_dump_*.dmp`; `python3 scripts/crashdump.py <dump> clockd.elf` names the process, the registers and the function and line of `pc` and `lr` (the ELF must come from the same build as the `.cxi`).
-- Uninstall: turn autoboot off (below), delete `sd:/luma/sysmodules/0004013000F7D402.cxi` and reboot. The service is only loaded when HomeTidy launches it, so a missing or broken file cannot stop the console from booting.
+- Only one copy runs: a second start sees the heartbeat and leaves.
+- Uninstall: turn autoboot off (below), delete `sd:/luma/sysmodules/0004013000F7D402.cxi` and reboot. The service is only loaded when something launches it, so a missing or broken file cannot stop the console from booting.
+
+**Files on the SD card** (all under `sdmc:/3ds/HomeTidy/` unless noted):
+
+| File | What it is |
+|---|---|
+| `sd:/luma/sysmodules/0004013000F7D402.cxi` | the service, as Luma loads it |
+| `clock.cfg` | your choices: `zone=` and `apply=` |
+| `clockd.status` | heartbeat, written every minute: `hb` (console time, ms since 1970), `state` (0 no Wi-Fi, 1 reading, 2 synced, 3 failed), `synced_utc`, `set_rc` (last failed clock set, 0 if none). The app calls the service alive when `hb` is under 150 s old. |
+| `clockd.log` | what the service did: start, notification result, each NTP read, each clock set. At most 16 KB per run, started over at each launch. |
+| `clockd-boot.3dsx`, `boot.log`, `hbmenu.3dsx` | the boot launcher, what it did, and your saved homebrew menu (next section) |
+| `sd:/luma/dumps/arm11/crash_dump_*.dmp` | Luma's crash dumps, if the service or the launcher ever crashes |
+
+**Reading `clockd.log`.** A healthy start, as seen on a real console (EUR, Luma 13.5):
+
+```
+main: up, notifications 00000000
+start: country PT, 2 zone(s), confirmed 1, apply 1, thread ok
+ntp: synced, delay 13 ms, utc 1798826766181
+set: console +33224 ms off, ptm rc 00000000
+set: read back right
+main: stopping
+```
+
+The clock was 33 s fast, was set, and read back right; `main: stopping` is the clean stop when the console shuts down. No `set` line means the clock was already right (within 2 s). Other lines: `ntp: socInit failed <code>` (the network service refused), `ntp: no two servers agreed (...)` (no Wi-Fi, a blocked port 123, or bad replies), `set: refused` or `accepted, not seen yet` (the clock service answered but did not change it).
+
+**If it crashes**, Luma leaves a dump and `python3 scripts/crashdump.py <dump> clockd.elf` names the process, the registers and the function and line of `pc` and `lr` (the ELF must come from the same build as the `.cxi`; it needs `arm-none-eabi-addr2line` or Docker with `devkitpro/devkitarm`).
+
+**What has been seen on a real console** (an EUR New or Old 3DS with Luma 13.5; other setups are untested):
+
+- The service starts when launched, finds the country, syncs NTP, sets the clock, reads it back and stops cleanly. 0.6.0 did not get that far: it asked for a linear heap the kernel refused and stopped itself at every launch (fixed in 0.6.1).
+- 0.6.1's boot launcher, with autoboot on, left the console on a black screen at power on while the service was already running fine. 0.6.2's launcher draws text and opens the homebrew menu; check `boot.log` after your first boot with it.
 
 #### Starting it at every boot (optional)
 
-No Luma3DS setting starts a custom system module by itself (Plug-n-play and HorizonM have the same limit), but Luma can autoboot a homebrew title, and that gives a hook. `clockd-boot.3dsx` is a tiny launcher: with `autoboot_mode = 3ds` Luma opens HOME, HOME runs `sd:/boot.3dsx`, the launcher starts the service and returns to HOME. Try the service by hand first (open HomeTidy and see "Background service on"), then:
+No Luma3DS setting starts a custom system module by itself (Plug-n-play and HorizonM have the same limit), but Luma can autoboot a homebrew title, and that gives a hook. `clockd-boot.3dsx` is a tiny launcher: with `autoboot_mode = 3ds` Luma runs `sd:/boot.3dsx` at power on. Luma can do that without starting HOME, so the launcher must light the screen itself: it starts the service, shows what it did for a moment and opens the homebrew menu you had (leave the menu to reach HOME). If it cannot open the menu it waits for **START** instead of leaving.
+
+Do it in this order, so a problem shows up while you can still see it:
+
+1. Install the service and open HomeTidy: the Network clock screen says "Background service on".
+2. Copy `clockd-boot.3dsx` to `sd:/3ds/HomeTidy/` and run it once from the homebrew menu. You should see its text ("Service: already running"), then the menu again.
+3. Only then, with the console's ftpd open:
 
 ```sh
-./scripts/autoboot.sh on clockd-boot.3dsx     # the console's ftpd must be open; HOMETIDY_FTP=ip:port if it is not 192.168.1.75:5000
+./scripts/autoboot.sh on clockd-boot.3dsx     # HOMETIDY_FTP=ip:port if it is not 192.168.1.75:5000
 ./scripts/autoboot.sh off                     # undo
 ```
 
-What `on` changes on the SD card: your current `/boot.3dsx` (the homebrew menu) is copied to `/3ds/HomeTidy/hbmenu.3dsx`, the launcher takes its place, and `autoboot_mode` becomes `3ds` in `/luma/config.ini` (original kept as `config.ini.hometidy.bak`). Opening `boot.3dsx` later by hand, or with **L** held, hands over to the saved homebrew menu, so it keeps working.
+What `on` changes on the SD card: your current `/boot.3dsx` (the homebrew menu) is copied to `/3ds/HomeTidy/hbmenu.3dsx` (an existing copy is never overwritten), the launcher takes its place, and `autoboot_mode` becomes `3ds` in `/luma/config.ini` (original kept as `config.ini.hometidy.bak`). `off` puts the menu and the setting back. Each launch of the launcher writes `boot.log`:
 
-Know the limits: this is Luma's autoboot feature and it has its own known problems (for example, [a forced shutdown with the power button can leave NS in a bad state on the next boot](https://github.com/LumaTeam/Luma3DS/issues/1882)). If the console ever misbehaves at boot, hold **Select** while powering on to open Luma's boot menu and turn autoboot off, or take the SD card out and set `autoboot_mode = off`.
+```
+launcher: up
+launcher: service already running rc 00000000
+launcher: hand over to the homebrew menu rc 00000000
+launcher: done
+```
+
+**If the console misbehaves at boot** (black screen, or stuck):
+
+1. Hold **Select** while powering on to open Luma's boot menu, set **Hbmenu autoboot** to Off and boot.
+2. If even that does not appear, power off, take the SD card out and power on without it. If HOME opens, the problem is on the card.
+3. With the card in a computer: copy `3ds/HomeTidy/hbmenu.3dsx` over `boot.3dsx`, and `luma/config.ini.hometidy.bak` over `luma/config.ini` (or set `autoboot_mode = off`). Then read `3ds/HomeTidy/boot.log` and `clockd.log`.
+
+Know the limits: this is Luma's autoboot feature and it has its own known problems (for example, [a forced shutdown with the power button can leave NS in a bad state on the next boot](https://github.com/LumaTeam/Luma3DS/issues/1882)). Shut down from the power menu, not by holding the button.
 
 ### Names
 

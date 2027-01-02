@@ -122,7 +122,7 @@ The clock was 33 s fast, was set, and read back right; `main: stopping` is the c
 
 #### Starting it at every boot (optional)
 
-No Luma3DS setting starts a custom system module by itself (Plug-n-play and HorizonM have the same limit), but Luma can autoboot a homebrew title, and that gives a hook. `clockd-boot.3dsx` is a tiny launcher: with `autoboot_mode = 3ds` Luma has HOME run `sd:/boot.3dsx` at power on (`autoboot_3ds_use_ns = 0`). The launcher starts the service, shows what it did for 4 seconds and jumps to HOME, as the HOME button does; it stays suspended behind HOME. Hold **L** during those seconds to open the homebrew menu instead. Run by hand from the homebrew menu (when the console has been up for over 2 minutes) it opens the menu again, so you can test it. If it cannot open the menu it waits for **START** instead of leaving. It does not exit to reach HOME: a launcher that ended was started again by the system, over and over, and never reached HOME. The 4 seconds are short on purpose, because HOME is already up when it starts the launcher (about 12 s after power on). An earlier launcher that drew nothing and left at once left one console on a black screen.
+No Luma3DS setting starts a custom system module by itself (Plug-n-play and HorizonM have the same limit), but Luma can autoboot a homebrew title, and that gives a hook. `clockd-boot.3dsx` is a tiny launcher: with `autoboot_mode = 3ds` Luma has HOME run `sd:/boot.3dsx` at power on (`autoboot_3ds_use_ns = 0`). The launcher starts the service, shows what it did for 4 seconds and closes, so HOME comes up clean with nothing suspended behind it. Hold **L** during those seconds to open the homebrew menu instead. Run by hand from the homebrew menu (when the console has been up for over 2 minutes) it opens the menu again, so you can test it. If it cannot open the menu it waits for **START** instead of leaving. Why closing took three tries: Luma's 3DSX loader marks every 3DSX to be chained to itself when it ends, and libctru obeys by default, so a launcher that simply ended was started again by the system, over and over (0.6.4 and 0.6.5). 0.6.6 avoided that by jumping to HOME like the HOME button does, which left the launcher suspended behind it. Since 0.6.7 it calls `aptClearChainloader()` before it returns, so the system really closes it. The 4 seconds are short on purpose, because HOME is already up when it starts the launcher (about 12 s after power on). An earlier launcher that drew nothing and left at once left one console on a black screen.
 
 Do it in this order, so a problem shows up while you can still see it:
 
@@ -140,7 +140,7 @@ What `on` changes on the SD card: your current `/boot.3dsx` (the homebrew menu) 
 ```
   9s launcher: up
   9s launcher: service started rc 00000000
- 16s launcher: jump to HOME
+ 16s launcher: leaving to HOME
 ```
 
 **If the console misbehaves at boot** (black screen, or stuck):

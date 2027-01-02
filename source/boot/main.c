@@ -1,16 +1,17 @@
-/* HomeTidy boot launcher: a tiny 3DSX that starts the clock service and then goes to HOME.
+/* HomeTidy boot launcher: a tiny 3DSX that starts the clock service and then closes, leaving HOME.
  *
  * Installed as sdmc:/boot.3dsx with Luma's autoboot_mode = 3ds, it runs once per boot (HOME starts
- * it, autoboot_3ds_use_ns = 0). Leaving it returns to HOME. 0.6.1 left at once and one console
- * stayed on a black screen, so it now draws a line of text and stays for SHOW_S seconds before
- * leaving. It does not exit to get to HOME: on the console, a launcher that ended was started
- * again by the system (boot.log showed it running again at 24 s with the service still the same
- * one), a loop that never reached HOME. It calls aptJumpToHomeMenu instead, what the HOME button
- * does: HOME comes up and the launcher stays suspended behind it. Holding L, or running it by
- * hand from the homebrew menu
- * (uptime past BOOT_PHASE_S), opens
- * the homebrew menu it replaced, kept at sdmc:/3ds/HomeTidy/hbmenu.3dsx, instead. If it cannot hand
- * over it waits for START, visibly. What it did is in sdmc:/3ds/HomeTidy/boot.log, with uptimes.
+ * it, autoboot_3ds_use_ns = 0). 0.6.1 left at once and one console stayed on a black screen, so it
+ * now draws a line of text and stays for SHOW_S seconds before leaving.
+ *
+ * Why a plain exit looped (0.6.4, 0.6.5) and why 0.6.6 left the launcher suspended: Luma's 3DSX
+ * loader sets RUNFLAG_APTCHAINLOAD on every 3DSX, and libctru then arms "chainload to self" at
+ * start up, so an app that just returns is started again by the system. The launcher calls
+ * aptClearChainloader before it returns, and aptExit closes it for real: HOME comes up clean with
+ * nothing suspended behind it. Holding L, or running it by hand from the homebrew menu (uptime
+ * past BOOT_PHASE_S), opens the homebrew menu it replaced, kept at sdmc:/3ds/HomeTidy/hbmenu.3dsx,
+ * instead. If it cannot hand over it waits for START, visibly. What it did is in
+ * sdmc:/3ds/HomeTidy/boot.log, with uptimes.
  */
 #include <3ds.h>
 #include <stdio.h>
@@ -100,11 +101,6 @@ int main(void)
             }
             show_for(1);
         }
-        if (!to_menu) {
-            LOG("launcher: jump to HOME");
-            aptJumpToHomeMenu(); /* returns when HOME resumes this app, if it ever does */
-            LOG("launcher: woken from HOME");
-        }
     }
 
     bool chained = false;
@@ -133,7 +129,9 @@ int main(void)
             }
         }
     }
-    LOG("launcher: leaving");
+    /* not chained to anything: close for real (libctru would chainload to self otherwise) */
+    if (!chained) aptClearChainloader();
+    LOG("launcher: leaving%s", chained ? " for the homebrew menu" : " to HOME");
     if (lg) fclose(lg);
     gfxExit();
     return 0;
